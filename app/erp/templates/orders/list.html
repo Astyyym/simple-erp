@@ -48,13 +48,12 @@
         </div>
       </div>
     </div>
-    {# 高级筛选触发件（2026-11-09 用户指定位置）：常驻查询行末尾、右对齐。
-       按钮与面板必须拆开 —— 面板若跟着按钮留在这一行里，展开就会把整行挤变形。
-       面板在行外（见下方 .filter-advanced-panel），开关逻辑在 base.html 的统一脚本里。 #}
-    {% set advanced_count = (order_types|length) + (order_statuses|length) %}
-    <button type="button" class="filter-advanced-toggle" data-filter-advanced-toggle aria-expanded="true" aria-controls="ordersAdvancedPanel" title="订单类型 / 单据状态">高级筛选{% if advanced_count %}<span class="filter-advanced-badge" title="已生效 {{ advanced_count }} 项">{{ advanced_count }}</span>{% endif %}</button>
   </div>
-  <div class="filter-advanced-panel" id="ordersAdvancedPanel">
+  {# 2026-12-07（A-开单主线 X3）：单据类型 + 单据状态不再藏在「高级筛选」折叠面板里。
+     实测改前：开关 aria-expanded="false"、面板高 0，四类单据 × 四种状态全在一次点击后面，
+     翻页后还要重新展开；而这两组恰恰是每天都要用的条件。本页没有其它冷门条件
+     （金额区间 / 备注）需要折叠，所以折叠开关一并撤掉，条件常驻。
+     骨架沿用 base.html 的 `.filter-tier-conditions`（≥1180 两栏、≤1180 单列）。 #}
   <div class="filter-tier-conditions">
     <div class="filter-field-type">
       <div class="filter-type-row" role="group" aria-label="订单类型筛选">
@@ -87,7 +86,6 @@
       <div data-ui-hint class="form-text filter-type-hint">不勾选=全部状态。拿货与退拿货没有「已打印」状态。</div>
     </div>
   </div>
-  </div>
   {% if filter_chips %}
   <div class="filter-chips" data-refresh-fragment id="ordersChips" aria-label="已选条件">
     <span class="filter-chips-cap">已选条件</span>
@@ -97,8 +95,8 @@
   <div class="filter-actions">
     {# 2026-11-09 用户要求：动作条与数据分析页对齐 ——「筛选」改「查询」、「清除筛选条件」改「重置」，
        并且撤掉「新建订单」与四个「导出 *Excel」按钮（红框圈掉的都不要）。
-       开单入口仍在左侧栏「开单 → 销售单/退货单/拿货单/退拿货单」；
-       Excel 导出接口本身保留（/orders/export/*.xlsx），只是本页不再挂按钮。 #}
+       2026-12-07（X3）用户改了主意：列表要一个**一个**「导出 Excel」按钮，指向销售单明细导出
+       （/orders/export/sales.xlsx）并按当前筛选带 query。四个按钮不再同时挂在页面上。 #}
     <div class="filter-actions-primary">
       <button class="btn btn-primary" type="submit">查询</button>
       <a class="btn btn-outline-secondary" href="/orders/">重置</a>
@@ -108,6 +106,10 @@
     </div>
     <div class="filter-actions-extra orders-filter-export-group">
       <a id="exportSummaryBtn" class="btn btn-info" title="按筛选范围内有单据的客户分段打印销售+退货汇总；不受上方「订单类型」筛选影响" href="/orders/summary_pdf{% if is_desktop %}?desktop_preview=1&amp;return_to={{ request.full_path|urlencode }}{% endif %}" {% if not is_desktop %}target="_blank" rel="noopener"{% endif %}>导出汇总表</a>
+      {# 导出 Excel：带上当前客户/日期筛选（导出路由只认 customer 与日期参数；
+         单据类型在导出端是**固定的**（sales.xlsx 只导销售单），状态筛选也不支持，
+         所以 JS 同步 href 时会把 order_type / status / page 去掉，title 里写明口径。 #}
+      <a id="exportSalesExcelBtn" class="btn btn-outline-secondary" data-export-excel href="/orders/export/sales.xlsx" title="按当前客户/日期筛选导出销售单明细（一个商品行一条记录）；本导出固定为销售单，不受「单据类型」「单据状态」多选影响">导出 Excel</a>
     </div>
   </div>
   <div data-ui-hint class="filter-hint">切换时间模式仅调整日期输入项；点击「查询」后更新下方结果。</div>
@@ -120,6 +122,9 @@
   </form>
 <form id="bulkOrdersForm" method="post" action="/orders/bulk_delete"></form>
 <section id="ordersResults" data-refresh-fragment>
+{# 窄档（≤1150）表格最小宽 800px，超出视口的部分在**这个容器里**横向滚动，
+   整页不产生横向溢出、筛选区与分页条不跟着跑（与开单页 .order-table-scroll 同一做法）。 #}
+<div class="orders-table-scroll">
 <table class="table align-middle stable-table">
   {# 列宽（2026-10-24 按实测重分配；总比例与改前一致，只在列之间挪宽度）：
      类型标签从 Bootstrap 的裸文字 `badge` 改成带内距的胶囊（与手机端一致），金额也改成
@@ -130,9 +135,16 @@
      操作列 2026-11-14 从 274 收到 200（行操作改密集文字按钮，见 base.html 的 .ract 注释），
      省出的 78px 全部让给单号与往来对象（13.2% → 17.4%）。
      为什么不用固定 px：窄屏（1280/1100）表宽只有 895/831，固定 px 会把单号与往来对象
-     压到 0；百分比至少让它们同比缩小，而这两列本来就靠 title 悬停看全（历史口径）。 #}
-  <colgroup><col style="width:44px"><col style="width:17.4%"><col style="width:17.4%"><col style="width:12.3%"><col style="width:11%"><col style="width:12.2%"><col style="width:10%"><col style="width:200px"></colgroup>
-  <thead><tr><th class="selection-cell"><input type="checkbox" onclick="toggleAll(this,'ids')"></th><th>单号</th><th>往来对象</th><th>日期</th><th>类型</th><th>金额</th><th>状态</th><th class="action-cell">操作</th></tr></thead>
+     压到 0；百分比至少让它们同比缩小，而这两列本来就靠 title 悬停看全（历史口径）。
+
+     2026-12-07（X2 / C16）：13 位单号在 1440/1280/1100/1024 四档全部被省略号吃掉最后一位
+     （实测格 186/149/108/90px，而 13 位单号内容宽 154px）。
+     单号列从 17.4% 加宽到 18.4%（客户 17.4→16.9%、日期 12.3→11.8% 各让 0.5%），
+     并给单号格单独收紧左右内距（14px → 8px，等于再让出 12px 内容宽）。
+     宽度改成 CSS 类（不再是行内 style）：窄档还要按实测再调一次，行内样式压不过媒体查询。
+     总比例与改前一致，只在列之间挪宽度。 #}
+  <colgroup><col class="col-check"><col class="col-order-no"><col class="col-customer"><col class="col-date"><col class="col-type"><col class="col-amount"><col class="col-status"><col class="col-actions"></colgroup>
+  <thead><tr><th class="selection-cell"><input type="checkbox" onclick="toggleAll(this,'ids')"></th><th class="order-no-cell">单号</th><th>往来对象</th><th>日期</th><th>类型</th><th>金额</th><th>状态</th><th class="action-cell">操作</th></tr></thead>
   <tbody>
   {% for o in documents %}
   {# 2026-10-24 用户要求「列表不要用深浅颜色交替显示」：整行不再套 `table-danger`
@@ -140,7 +152,9 @@
      与手机端单据列表同一形态。`return-order-row` 保留为语义钩子。 #}
   <tr class="{{ 'return-order-row' if o.order_type == 'return' else '' }}" data-order-type="{{o.order_type}}" data-document-key="{{o.document_key}}">
     <td class="selection-cell">{% if o.deletable %}<input form="bulkOrdersForm" type="checkbox" name="ids" value="{{o.document_key}}">{% endif %}</td>
-    <td title="{{o.order_no}}">{{o.order_no}}</td>
+    {# 单号格：`.order-no-cell` 让这一列**不换行、不画省略号**（clip），
+       数字用 tabular-nums 等宽，13 位单号要一位不差地对账抄写（X2 / C16）。 #}
+    <td class="order-no-cell" title="{{o.order_no}}">{{o.order_no}}</td>
     <td title="{{o.customer_name}}">{{o.customer_name or '历史未关联对象'}}</td>
     <td>{{o.business_date}}</td>
     {# 2026-10-24 用户要求「类型标签以手机端为准」：手机端是**淡底 + 类型色文字**的胶囊
@@ -177,6 +191,7 @@
   {% endfor %}
   </tbody>
 </table>
+</div>
 <div class="orders-pagination d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 mb-4" aria-label="单据分页">
   <div class="small text-muted" id="ordersRangeCount">
     显示 <strong>{{range_start}}–{{range_end}}</strong> 条，共 <strong>{{total_order_count}}</strong> 条
@@ -184,8 +199,25 @@
     {# 批次 2：原先「共 N 条单据」在表格下方与这里各印一次；合并成一条，说明紧跟条数。 #}
     <span data-ui-hint class="d-block mt-1">勾选后可删除。正式单据会先自动作废并冲回账款，再移入回收站；有生效历史的单据会保留追溯。</span>
   </div>
-  <nav aria-label="单据列表分页">
+  <div class="orders-pagination-controls d-flex flex-wrap align-items-center gap-2">
+    {# X3（2026-12-07）：页码窗口只有 3 个，到第 5 页要连点两次「下一页」。
+       补「首页 / 末页」一步直达（末页永远可见，不用先知道总共几页）+ 右侧跳页输入。
+       跳页表单是独立 GET 表单（不能嵌在筛选表单里），筛选条件由 hidden input 带走；
+       带 `data-inplace`，所以跳页和点页码一样是就地刷新，不整页重载。 #}
+    <form class="orders-jump d-flex align-items-center gap-2 me-2" method="get" action="/orders/" data-inplace aria-label="跳转到指定页">
+      {% for field in pagination_hidden_fields %}<input type="hidden" name="{{field.name}}" value="{{field.value}}">{% endfor %}
+      <label class="small text-muted mb-0" for="ordersJumpPage">跳至</label>
+      <input class="form-control form-control-sm orders-jump-input" id="ordersJumpPage" name="page" type="number" inputmode="numeric" min="1" max="{{total_pages}}" step="1" value="{{page}}" aria-label="页码（1 到 {{total_pages}}）">
+      <span class="small text-muted">/ {{total_pages}} 页</span>
+      <button class="btn btn-outline-secondary btn-sm" type="submit">跳转</button>
+    </form>
+    <nav aria-label="单据列表分页">
     <ul class="pagination pagination-sm mb-0">
+      {% if page > 1 %}
+      <li class="page-item"><a class="page-link" data-inplace aria-label="首页" href="{{first_page_url}}">首页</a></li>
+      {% else %}
+      <li class="page-item disabled"><span class="page-link" aria-label="首页" aria-disabled="true">首页</span></li>
+      {% endif %}
       {% if previous_page_url %}
       <li class="page-item"><a class="page-link" data-inplace aria-label="上一页" href="{{previous_page_url}}" rel="prev">上一页</a></li>
       {% else %}
@@ -205,18 +237,83 @@
       {% else %}
       <li class="page-item disabled"><span class="page-link" aria-label="下一页" aria-disabled="true">下一页</span></li>
       {% endif %}
+      {% if page < total_pages %}
+      <li class="page-item"><a class="page-link" data-inplace aria-label="末页" href="{{last_page_url}}">末页</a></li>
+      {% else %}
+      <li class="page-item disabled"><span class="page-link" aria-label="末页" aria-disabled="true">末页</span></li>
+      {% endif %}
     </ul>
-  </nav>
+    </nav>
+  </div>
 </div>
 </section>
 <style>
 /* 筛选卡排版已统一到 base.html 的 .filter-card（与数据分析页共用），本页只保留单据管理专有部分。 */
-/* 「高级筛选」按钮与面板样式见 base.html 的 .filter-advanced-toggle / .filter-advanced-panel（两页共用）。 */
 /* 时间块按内容宽度、不让客户名称把它挤窄（2026-11-09 加「高级筛选」按钮后实测）：
    被压到 429px 时「按日到日」右侧的日期框会折到第二行，等于把 2026-10-24 定下的
    「日期框与模式按钮同行」又改回去。这里只在宽档固定时间块宽度，窄档仍用 base 的整行规则。 */
 @media (min-width:1181px){
   #ordersFilterForm .filter-field-composite{flex:0 0 auto}
+}
+/*
+  X2 / C16（2026-12-07）：13 位单号必须一位不差地看得见。
+  `.stable-table` 默认是 `white-space:nowrap + text-overflow:ellipsis`，列宽不够就直接画省略号：
+  改前四档实测格宽 176/141/102/85px，而 13 位单号内容宽 154px → 一律显示成 `MD2026120700…`。
+  开单员每天要拿纸质单来列表核对单号，少一位就等于对不上账。
+  这里给单号格单开一条规则：不换行、**不画省略号**（clip）；数字等宽（tabular-nums）让
+  上下行同位置的数字对齐；左右内距从 14px 收到 8px（等于再让出 12px 内容宽）。
+*/
+.stable-table th.order-no-cell,.stable-table td.order-no-cell{
+  white-space:nowrap;text-overflow:clip;font-variant-numeric:tabular-nums;
+  padding-left:8px;padding-right:8px;
+}
+/* 跳页输入框：页数上限远小于 1000，64px 足够，不撑破分页条。 */
+.orders-jump-input{width:64px}
+/*
+  列宽在这里统一定义（2026-12-07 从 colgroup 行内 style 搬过来，否则媒体查询压不过行内样式）。
+  总比例与 2026-10-24 定稿一致，只在列之间挪宽度。
+*/
+#ordersResults .col-check{width:44px}
+#ordersResults .col-order-no{width:18.4%}
+#ordersResults .col-customer{width:16.9%}
+#ordersResults .col-date{width:11.8%}
+#ordersResults .col-type{width:11%}
+#ordersResults .col-amount{width:12.2%}
+#ordersResults .col-status{width:10%}
+#ordersResults .col-actions{width:200px}
+/*
+  窄档 1280（表宽 895，2026-12-07 CDP 实测）：18.4% 只给到格 149、扣内距后 133，
+  而单号文本要 154 → 客户/日期各再让 0.9%/0.6%（合计再给单号 1.6%），
+  同时把字号降一档（14px → 12px 基准）：文本降到 132px，格宽 162、内容 150，余量 18px。
+  固定 px 列（44 / 200）不参与同比缩放，只有 % 列按 (表宽−244)/Σ% 缩放，这是实测出来的规律。
+*/
+@media (max-width:1300px){
+  #ordersResults .col-order-no{width:20%}
+  #ordersResults .col-customer{width:16%}
+  #ordersResults .col-date{width:11.2%}
+  .stable-table th.order-no-cell,.stable-table td.order-no-cell{
+    font-size:calc(12px * var(--erp-scale));padding-left:6px;padding-right:6px;
+  }
+}
+/*
+  ≤1150（实测 1100 表宽 715 / 1024 表宽 639）：六个数据列一共只剩 471/395px。
+  13 位单号在「12px 基准字号 + 12px 内距」下要 144px，其余五列再挤也挤不出来 ——
+  要么缩字号到 9px（对账根本没法抄），要么让表格横向滚动。这里选后者，
+  与本项目开单页 `.order-table-scroll` 的既有做法一致（base.html：
+  「靠横向滚动，不把控件压到不可用」）。滚动条限定在表格自己的容器里，
+  整页仍然零横向溢出（`.page-body` 不滚），筛选区和分页条不跟着跑。
+  表格最小宽 800px 是算出来的：单号列 = (表宽 − 244) × 22% / 79.6%，
+  800px 下格宽 ≈ 154px、扣内距后 142px，容得下 132px 的单号文本。
+*/
+.orders-table-scroll{overflow-x:auto}
+@media (max-width:1150px){
+  #ordersResults .col-order-no{width:22%}
+  #ordersResults .col-customer{width:14%}
+  #ordersResults .col-date{width:10.4%}
+  .orders-table-scroll>.stable-table{min-width:800px}
+  /* 表头允许两行：C16 实测 1024 下「往来对象」90/85、「类型」59/54、「状态」59/49 都被截。
+     折两行不影响行高 —— `.stable-table th` 已是 52px 高。 */
+  .stable-table th{white-space:normal;line-height:1.2}
 }
 .purchase-dashboard-layout{
   display:grid;
@@ -276,6 +373,7 @@
   const modeInputs = form.querySelectorAll('input[name="date_mode"]');
   const panels = form.querySelectorAll('.filter-field-date');
   const exportBtn = document.getElementById('exportSummaryBtn');
+  const exportExcelBtn = document.getElementById('exportSalesExcelBtn');
   const syncModePanels = () => {
     const mode = form.querySelector('input[name="date_mode"]:checked')?.value || 'range';
     panels.forEach(panel => {
@@ -284,17 +382,29 @@
       panel.querySelectorAll('input,select').forEach(el => { el.disabled = !active; });
     });
   };
-  // 只剩「导出汇总表」需要跟着筛选条件走（四个 *Excel 按钮 2026-11-09 按用户要求撤掉，
-  // 接口 /orders/export/*.xlsx 仍在，只是本页不再挂入口）。
+  // 两个导出入口都跟着筛选条件走：
+  // ① 导出汇总表 → /orders/summary_pdf（不受 order_type 影响，故删掉该参数）；
+  // ② 导出 Excel → /orders/export/sales.xlsx（后端 fixed_order_type='sale'，
+  //    只认 customer + 日期参数；order_type / status / page 三个参数它都不支持，
+  //    带上去只会误导用户以为导出跟着类型/状态走）。
   const syncExportLink = () => {
-    if (!exportBtn) return;
     const summaryParams = new URLSearchParams(new FormData(form));
     summaryParams.delete('order_type');
-    if (isDesktopShell()) {
-      summaryParams.set('desktop_preview', '1');
-      summaryParams.set('return_to', window.location.pathname + window.location.search);
+    if (exportBtn) {
+      if (isDesktopShell()) {
+        summaryParams.set('desktop_preview', '1');
+        summaryParams.set('return_to', window.location.pathname + window.location.search);
+      }
+      exportBtn.href = '/orders/summary_pdf?' + summaryParams.toString();
     }
-    exportBtn.href = '/orders/summary_pdf?' + summaryParams.toString();
+    if (exportExcelBtn) {
+      const excelParams = new URLSearchParams(new FormData(form));
+      ['order_type', 'status', 'page', 'desktop_preview', 'return_to'].forEach(key => excelParams.delete(key));
+      // 空值不带上去（客户名清空时会剩一个 `customer=`），链接保持干净。
+      [...excelParams.keys()].forEach(key => { if (!excelParams.get(key)) excelParams.delete(key); });
+      const query = excelParams.toString();
+      exportExcelBtn.href = '/orders/export/sales.xlsx' + (query ? '?' + query : '');
+    }
   };
   modeInputs.forEach(input => input.addEventListener('change', () => { syncModePanels(); syncExportLink(); }));
   form.addEventListener('change', syncExportLink);

@@ -102,23 +102,122 @@ def _typed_order_payload(
     }
 
 
+# 名称长度上限：服务端校验与模板 `maxlength` 共用同一组常量（路由把它们传给模板，
+# 见 `routes/customers.py` / `routes/products.py`）。否则「浏览器放过、服务端拒收」
+# 会让用户白填一遍。D-E1 实测：没有上限时 200 个字的客户名能直接进库。
+CUSTOMER_NAME_MAX_LENGTH = 60
+PRODUCT_NAME_MAX_LENGTH = 80
+
+
+class CustomerNameConflict(ValueError):
+    """同名客户已存在 —— 这是**业务冲突**，不是程序错误，必须给用户两个出口。
+
+    背景（D-P1 / B-B4 实测 5/5 稳定复现）：`customers.name` 上的 `UNIQUE` 索引
+    与软删除残留一起，让「新建一个同名客户」整页变成 HTTP 500「服务器内部错误」，
+    用户会以为软件坏了；同期商品重名却能好好提示「商品名称已存在」。
+    本异常把「为什么建不了 + 去哪儿解决」一次说清：
+
+    - 同名**活客户**在 → 带上 `customer_id` 与 `balance_cents`（视图层给「查看该客户」）；
+    - 同名记录在**回收站** → `recycled=True`（视图层给「去回收站恢复」）。
+    """
+
+    def __init__(self, name: str, *, recycled: bool = False,
+                 customer_id: int | None = None, balance_cents: int | None = None):
+        self.name = name
+        self.recycled = bool(recycled)
+        self.customer_id = int(customer_id) if customer_id is not None else None
+        self.balance_cents = int(balance_cents or 0)
+        super().__init__(self.message)
+
+    @property
+    def message(self) -> str:
+        """给用户看的那一句话（不含出口按钮，按钮由视图层按字段决定）。"""
+        if self.recycled:
+            return f"「{self.name}」在回收站，恢复后可继续使用。"
+        return f"客户「{self.name}」已存在，当前余额 ¥{cents_to_yuan(self.balance_cents)}。"
+
+
+def normalize_customer_name(name) -> str:
+    """客户名称规范化：去首尾空白 + 非空 + 长度上限 1..60。
+
+    D-P2/E1 实测：`create_customer` 此前把表单原文直接 INSERT，
+    空串（`name=''`）与三个空格（`name='   '`）都能落库，列表里就是两行没有名字的客户。
+    """
+    text = str(name or "").strip()
+    if not text:
+        raise ValueError("客户名称不能为空")
+    if len(text) > CUSTOMER_NAME_MAX_LENGTH:
+        raise ValueError(
+            f"客户名称最多 {CUSTOMER_NAME_MAX_LENGTH} 个字（当前 {len(text)} 个字），请删掉多余的字后重试"
+        )
+    return text
+
+
+def customer_name_conflict(conn, name: str, *, exclude_customer_id: int | None = None) -> CustomerNameConflict | None:
+    """查同名客户占用：返回冲突对象，None = 这个名字可以用。
+
+    两个调用方共用它（新建 / 改名），保证「能不能用这个名字」只有一处判断。
+    `TRIM(name)` 匹配：老库里可能存着带首尾空格的名称（早期版本没规范化），
+    对用户来说「李」和「李 」是同一个客户，不能让它们共存成两行。
+    命中多条时**活的优先**（已有活客户就直接说活客户，别先让人白跑一趟回收站）。
+    `exclude_customer_id` 给改名用：改自己的电话/地址不该跟自己撞名。
+    """
+    sql = "SELECT id, deleted_at FROM customers WHERE TRIM(name)=?"
+    params: list = [name]
+    if exclude_customer_id is not None:
+        sql += " AND id<>?"
+        params.append(int(exclude_customer_id))
+    sql += " ORDER BY (deleted_at IS NOT NULL) ASC, id ASC LIMIT 1"
+    row = conn.execute(sql, params).fetchone()
+    if row is None:
+        return None
+    if row["deleted_at"]:
+        return CustomerNameConflict(name, recycled=True)
+    # 余额口径直接复用 `customer_balance_map()`（账款页/列表页同一套加减法），
+    # 不在这里另写一份，否则「已存在，当前余额」会和账款页给出两个数。
+    balances = customer_balance_map(conn)
+    return CustomerNameConflict(
+        name,
+        customer_id=int(row["id"]),
+        balance_cents=balances.get(int(row["id"]), 0),
+    )
+
+
 def create_customer(name: str, phone: str = "", address: str = "", opening_balance_cents: int = 0) -> int:
+    """新增客户档案。
+
+    校验顺序：名称规范化（非空 + 长度）→ 同名占用检查 → 落库。
+    最后仍兜一次 `sqlite3.IntegrityError`：唯一索引是权威，并发或 `TRIM` 漏网的名字
+    也只能转成同一句人话（`CustomerNameConflict`），绝不再冒出 500 页面。
+    """
+    name = normalize_customer_name(name)
     initials, full = build_pinyin_fields(name)
     with get_db() as conn:
-        cur = conn.execute(
-            "INSERT INTO customers(name, phone, address, opening_balance_cents, pinyin_initials, pinyin_full, name_norm, origin) VALUES (?, ?, ?, ?, ?, ?, ?, 'manual')",
-            (name, phone, address, opening_balance_cents, initials, full, normalize_name_for_store(name)),
-        )
+        conflict = customer_name_conflict(conn, name)
+        if conflict is not None:
+            raise conflict
+        try:
+            cur = conn.execute(
+                "INSERT INTO customers(name, phone, address, opening_balance_cents, pinyin_initials, pinyin_full, name_norm, origin) VALUES (?, ?, ?, ?, ?, ?, ?, 'manual')",
+                (name, phone, address, opening_balance_cents, initials, full, normalize_name_for_store(name)),
+            )
+        except sqlite3.IntegrityError as exc:
+            conflict = customer_name_conflict(conn, name)
+            raise (conflict or CustomerNameConflict(name)) from exc
         customer_id = cur.lastrowid
     log_action("create_customer", "customer", customer_id, f"新增客户: {name}")
     return int(customer_id)
 
 
 def normalize_product_name(name: str) -> str:
-    """商品身份 = 名称本身（v14 起型号已并进名称），只去首尾空白。"""
+    """商品身份 = 名称本身（v14 起型号已并进名称），去首尾空白 + 长度上限 1..80。"""
     normalized_name = str(name or "").strip()
     if not normalized_name:
         raise ValueError("商品名称不能为空")
+    if len(normalized_name) > PRODUCT_NAME_MAX_LENGTH:
+        raise ValueError(
+            f"商品名称最多 {PRODUCT_NAME_MAX_LENGTH} 个字（当前 {len(normalized_name)} 个字），请删掉多余的字后重试"
+        )
     return normalized_name
 
 
@@ -980,6 +1079,45 @@ def get_ledger_document_items(source: str, document_id: int) -> dict:
             "amount": cents_to_yuan(sign * int(row["subtotal_cents"] or 0)),
         })
     return {"source": source, "id": int(document_id), "items": items}
+
+
+def customer_balance_map(conn=None) -> dict[int, int]:
+    """一次算出**全部未删除客户**的当前欠款（分）：正数 = 客户欠我。
+
+    加减项与 `get_customer_account_ledger()` 的 `current_balance_cents` 逐项同源：
+    期初 + 销售/退货（saved/printed 且未删） + 调整（active）
+    − 收款（active） − 拿货（saved 且未删） + 退拿货（saved 且未删）。
+
+    为什么不是「逐客户调 ledger」：账款页首屏要一次算全部客户（实测 28 家，
+    上千家时更慢），ledger 是逐笔 UNION 的大查询；这里用一次聚合查询给出同一套
+    加减法，两边对数由 `test_accounts_bulk_balance_query_matches_individual_balance_calculation`
+    钉住。收/付/调整的 status 口径与 ledger 一致（作废的行不参与）。
+    """
+    if conn is None:
+        with get_db() as owned:
+            return customer_balance_map(owned)
+    rows = conn.execute(
+        """
+        SELECT c.id AS customer_id,
+               COALESCE(c.opening_balance_cents, 0)
+             + COALESCE((SELECT SUM(o.total_amount_cents) FROM orders o
+                          WHERE o.customer_id = c.id AND o.status IN ('saved','printed')
+                            AND o.deleted_at IS NULL), 0)
+             + COALESCE((SELECT SUM(a.amount_cents) FROM adjustments a
+                          WHERE a.customer_id = c.id AND a.status='active'), 0)
+             - COALESCE((SELECT SUM(p.amount_cents) FROM payments p
+                          WHERE p.customer_id = c.id AND p.status='active'), 0)
+             - COALESCE((SELECT SUM(po.total_amount_cents) FROM purchase_orders po
+                          WHERE po.customer_id = c.id AND po.status='saved'
+                            AND po.deleted_at IS NULL), 0)
+             + COALESCE((SELECT SUM(pr.total_amount_cents) FROM purchase_return_orders pr
+                          WHERE pr.customer_id = c.id AND pr.status='saved'
+                            AND pr.deleted_at IS NULL), 0) AS balance_cents
+        FROM customers c
+        WHERE c.deleted_at IS NULL
+        """
+    ).fetchall()
+    return {int(row["customer_id"]): int(row["balance_cents"] or 0) for row in rows}
 
 
 def customer_balance_cents(customer_id: int) -> int:

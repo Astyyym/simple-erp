@@ -26,6 +26,32 @@
   </div>
 </div>
 
+{#
+  应收窄条（`.alma/ux-review` C2）：店主掏手机的第一动机是「谁欠我钱」，
+  而上一版首屏 29 条信息里「欠款/应收」零命中 —— 要账得先点「客户」再点「欠款多少」。
+  整条可点，落点就是客户列表按欠款排序（`?sort=debt`，路由已支持），第一行即欠最多的那家。
+  口径 = 桌面端「账款」页页头应收合计（正数余额求和；负数余额是我欠对方，不计入）。
+#}
+<a class="debt-bar" id="receivableBar"
+   href="{{ url_for('mobile.customers', sort='debt') }}"
+   aria-label="应收合计 {{ money_short(receivable.total_cents) }}，{{ receivable.debtor_count }} 位客户欠款，按欠款多少查看客户">
+  <span class="l">
+    <span class="lb">应收合计</span>
+    <span class="vl">{{ money_short(receivable.total_cents) }}</span>
+  </span>
+  <span class="r">
+    <span class="n">{{ receivable.debtor_count }} 位客户欠款</span>
+    <span class="go">按欠款看 →</span>
+  </span>
+</a>
+
+{# 去路说明（C1）：手机端是只读的，全站没有开单入口，桌面录入页在第二监听上是 404。
+   与其让店主到处找，不如首屏就写清「查账用手机、开单回电脑」。 #}
+<div class="note info">
+  <span class="ico">{{ warn() }}</span>
+  <span>手机上只能查账；开单请回电脑（同一 WiFi 下打开电脑上的开单页）。</span>
+</div>
+
 <div class="card seg-list">
   <div class="sec"><b>卖货</b><span class="amt mut">销售 − 退货</span></div>
   {% for entry in overview.types[:2] %}
@@ -49,8 +75,9 @@
 {% if overview.events %}
 <div class="card tl">
   {% for event in overview.events %}
+  {# back= 今日首屏：详情页的返回不再写死单据列表（C8）。 #}
   <a class="item" data-type="{{ event.order_type }}"
-     href="{{ url_for('mobile.order_detail', order_type=event.order_type, document_id=event.source_id) }}">
+     href="{{ url_for('mobile.order_detail', order_type=event.order_type, document_id=event.source_id, back=url_for('mobile.today')) }}">
     <div class="time">{{ event.time }}</div>
     <div class="rail"><span class="dot"></span></div>
     <div class="ev">

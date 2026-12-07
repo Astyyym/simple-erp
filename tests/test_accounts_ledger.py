@@ -206,9 +206,19 @@ def test_payment_void_route_records_reason_and_preserves_ledger_filters():
     )
 
     assert response.status_code == 302
-    assert response.headers["Location"].endswith(
-        f"/accounts/?customer_id={customer_id}&start_date=2026-09-01&end_date=2026-09-30"
-    )
+    # 2026-12-07（B 报告 C9）：作废后要回一句「已作废，余额恢复为 ¥X」，回执靠
+    # `payment_voided=<id>` 走 query（本项目没有 flash 通道）。因此这条断言改成
+    # 「客户 + 原筛选照样保留」这个本意，不再用 endswith 钉住整个查询串。
+    from urllib.parse import parse_qs, urlsplit
+
+    location = urlsplit(response.headers["Location"])
+    assert location.path == "/accounts/"
+    assert parse_qs(location.query) == {
+        "customer_id": [str(customer_id)],
+        "start_date": ["2026-09-01"],
+        "end_date": ["2026-09-30"],
+        "payment_voided": [str(payment_id)],
+    }
     with get_db() as conn:
         payment = conn.execute(
             "SELECT status, void_reason FROM payments WHERE id=?",

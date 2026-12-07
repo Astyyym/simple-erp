@@ -1,19 +1,23 @@
 {% extends "mobile/base.html" %}
 {% from "mobile/_macros.html" import hd, empty_state %}
-{% from "mobile/_icons.html" import search as ico_search, warn %}
-{% block title %}商品价 · {{ shop_name }}{% endblock %}
+{% from "mobile/_icons.html" import search as ico_search, search_go as ico_search_go, warn %}
+{# 底部 tab 与页面标题都叫「查价」（C14）：「商品价」让人愣一下是不是「商品管理」，
+   店主想的是「查个价」。副标题保留说明，仍旧是「点进去看每个客户的专属价」。 #}
+{% block title %}查价 · {{ shop_name }}{% endblock %}
 {% block page_key %}products{% endblock %}
 
 {% block header %}
 {# 商品优先：先搜商品，点进去再看这个商品在每个客户处的专属价（2026-10-17 用户反馈）。 #}
-{{ hd("商品价", "搜商品名，点进去看每个客户的专属价", result.products|length ~ " 个") }}
+{{ hd("查价", "搜商品名，点进去看每个客户的专属价", result.products|length ~ " 个") }}
 {% endblock %}
 
 {% block toolbar %}
+{# 右侧可点提交按钮（C19）：见 `customers/list.html` 同一处说明。 #}
 <form class="search" method="get" action="{{ url_for('mobile.products') }}" role="search">
   {{ ico_search() }}
   <input type="search" name="q" value="{{ query }}" placeholder="搜索商品名或拼音首字母"
          enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <button class="go" type="submit" aria-label="搜索商品">{{ ico_search_go() }}</button>
 </form>
 {% endblock %}
 

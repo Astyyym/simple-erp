@@ -22,6 +22,7 @@ from .config import (
 from .db import get_db, init_db, integrity_check
 from .utils.money import cents_to_yuan, micro_to_yuan
 from .utils.quantity import format_quantity, format_quantity_3dp
+from .services.accounting import customer_balance_map
 from .services.master_data_quality import (
     customer_completion_hint,
     customer_needs_completion,
@@ -285,6 +286,29 @@ def create_app() -> Flask:
                 LIMIT 5
                 """
             ).fetchall()
+            # 2026-12-08（B-账款 B9 / 首页缺口）：工作台补「应收合计」。
+            # 余额口径**不在这里写 SQL**：直接复用账款页/客户页同一个服务层函数
+            # `customer_balance_map()`（期初 + 销售/退货 + 调整 − 收款 − 拿货 + 退拿货），
+            # 首页显示的数与点进去看到的数必然一致。
+            balances = customer_balance_map(conn)
+            customer_rows = conn.execute(
+                "SELECT id, name FROM customers WHERE deleted_at IS NULL"
+            ).fetchall()
+            # 空库首启（D-首启 C1/C2/C3）：客户 / 商品 / 单据三者全空才认为「第一次用」，
+            # 用的是与列表页同一套「未删除 + 正式单据」口径，回收站里的不算数。
+            inventory = conn.execute(
+                """
+                SELECT
+                    (SELECT COUNT(*) FROM customers WHERE deleted_at IS NULL) AS customer_count,
+                    (SELECT COUNT(*) FROM products WHERE deleted_at IS NULL) AS product_count,
+                    (SELECT COUNT(*) FROM orders
+                      WHERE deleted_at IS NULL AND status IN ('saved','printed')) AS sale_return_count,
+                    (SELECT COUNT(*) FROM purchase_orders
+                      WHERE deleted_at IS NULL AND status='saved') AS purchase_count,
+                    (SELECT COUNT(*) FROM purchase_return_orders
+                      WHERE deleted_at IS NULL AND status='saved') AS purchase_return_count
+                """
+            ).fetchone()
         recent_orders = []
         for row in recent_rows:
             order = dict(row)
@@ -296,6 +320,26 @@ def create_app() -> Flask:
             amount_sign = "−" if amount_cents < 0 else ""
             order["amount_display"] = f"{amount_sign}¥{cents_to_yuan(abs(amount_cents))}"
             recent_orders.append(order)
+
+        # 应收合计 = 正数余额求和（负数余额是「我欠对方」，不进应收），家数同一口径。
+        debtor_rows = [
+            (balances.get(int(row["id"]), 0), row["name"] or "")
+            for row in customer_rows
+            if balances.get(int(row["id"]), 0) > 0
+        ]
+        receivable_total_cents = sum(amount for amount, _ in debtor_rows)
+        top_debtor = max(debtor_rows, key=lambda item: (item[0], item[1]), default=None)
+        document_count = (
+            int(inventory["sale_return_count"])
+            + int(inventory["purchase_count"])
+            + int(inventory["purchase_return_count"])
+        )
+        first_run_empty = (
+            int(inventory["customer_count"]) == 0
+            and int(inventory["product_count"]) == 0
+            and document_count == 0
+        )
+
         return render_template(
             "index.html",
             today_display=f"{today.year}年{today.month}月{today.day}日",
@@ -305,6 +349,12 @@ def create_app() -> Flask:
             today_purchases_count=purchase_counts["purchase_count"],
             today_purchase_returns_count=purchase_counts["purchase_return_count"],
             recent_orders=recent_orders,
+            receivable_total_cents=receivable_total_cents,
+            receivable_debtor_count=len(debtor_rows),
+            top_debtor_name=top_debtor[1] if top_debtor else "",
+            top_debtor_cents=top_debtor[0] if top_debtor else 0,
+            has_documents=document_count > 0,
+            first_run_empty=first_run_empty,
             cents_to_yuan=cents_to_yuan,
         )
 

@@ -1,6 +1,6 @@
 {% extends "mobile/base.html" %}
 {% from "mobile/_macros.html" import hd, empty_state %}
-{% from "mobile/_icons.html" import chev, search as ico_search %}
+{% from "mobile/_icons.html" import chev, search as ico_search, search_go as ico_search_go %}
 {% block title %}客户 · {{ shop_name }}{% endblock %}
 {% block page_key %}customers{% endblock %}
 
@@ -9,11 +9,15 @@
 {% endblock %}
 
 {% block toolbar %}
+{# 药丸右侧是**真的提交按钮**（C19）：原来只有 `<form>`，不会按软键盘「搜索」键的人
+   会以为搜索没做。左侧图标是装饰（同形状），右侧 `button` 才是可点的那个（≥44×44）。 #}
 <form class="search" method="get" action="{{ url_for('mobile.customers') }}" role="search">
   {{ ico_search() }}
   <input type="search" name="q" value="{{ query }}" placeholder="搜索客户名或拼音首字母"
          enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false">
   {% if only_debt %}<input type="hidden" name="filter" value="debt">{% endif %}
+  {% if sort != 'pinyin' %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+  <button class="go" type="submit" aria-label="搜索客户">{{ ico_search_go() }}</button>
 </form>
 {#
   排序切换**一行三个**（2026-10-18 用户定稿）：
@@ -36,7 +40,8 @@
 {% if customers %}
 <div class="card" style="padding:0 var(--pad-card)">
   {% for customer in customers %}
-  <a class="row" href="{{ url_for('mobile.customer_detail', customer_id=customer.id) }}">
+  {# back= 本页 URL（含搜索/排序）：详情页返回时筛选还在（C8）。 #}
+  <a class="row" href="{{ url_for('mobile.customer_detail', customer_id=customer.id, back=request.full_path) }}">
     <span class="grow">
       <span class="t">{{ customer.name }}</span>
       <span class="s">{{ customer.pinyin }}{% if customer.phone %} · {{ customer.phone }}{% endif %}</span>

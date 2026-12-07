@@ -11,7 +11,8 @@
     <span class="ico">{{ ico_customers() }}</span><span>客户</span>
   </a>
   <a href="{{ url_for('mobile.products') }}" class="{{ 'on' if nav_key == 'products' }}">
-    <span class="ico">{{ ico_products() }}</span><span>商品价</span>
+    {# 「查价」而不是「商品价」：店主想的是「查个价」，旧名字像「商品管理」（C14）。 #}
+    <span class="ico">{{ ico_products() }}</span><span>查价</span>
   </a>
   <a href="{{ url_for('mobile.settings') }}" class="{{ 'on' if nav_key == 'settings' }}">
     <span class="ico">{{ ico_gear() }}</span><span>设置</span>

@@ -29,11 +29,15 @@
          展开时 flex-basis:100% 占满整行（见 base.html .list-create-panel[open]）。 -->
     <details class="list-create-panel" {% if create_open %}open{% endif %}>
       <summary class="list-create-toggle">新增商品</summary>
+      {# B-B4：商品重名失败后，名称/品牌/单位会被清空（得重打一遍）。这里把已填内容填回去。
+         `maxlength` 与服务端 `accounting.PRODUCT_NAME_MAX_LENGTH` 同一个值（由路由传入）。 #}
+      {% set _create = create_form or {} %}
       <form class="list-create" method="post" action="/products/create">
         <div class="list-create-fields">
-          <input class="form-control" name="name" placeholder="商品名" required>
-          <input class="form-control" name="brand" placeholder="品牌(可选)">
-          <input class="form-control" name="unit" placeholder="单位" required>
+          <input class="form-control" name="name" placeholder="商品名" required
+                 maxlength="{{ name_max_length|default(80) }}" value="{{ _create.get('name', '') }}">
+          <input class="form-control" name="brand" placeholder="品牌(可选)" value="{{ _create.get('brand', '') }}">
+          <input class="form-control" name="unit" placeholder="单位" required value="{{ _create.get('unit', '') }}">
         </div>
         <button class="btn btn-primary">确认新增</button>
       </form>
@@ -105,6 +109,8 @@
   /* 去乱（2026-11-08）：专属价由实心按钮改轻量文字链接，操作按钮改描边降低视觉重量。 */
   .price-link{color:var(--erp-primary);font-weight:600;text-decoration:none;white-space:nowrap}
   .price-link:hover{text-decoration:underline}
+  /* D-E4 占位行：低压灰字、单行居中，不像报错也不像数据行。 */
+  .product-list-table .empty-row td{padding:18px 12px;color:var(--erp-muted);text-align:center}
 </style>
 <section id="productsResults" data-refresh-fragment>
 <div class="table-responsive product-table-shell">
@@ -112,9 +118,18 @@
   <thead><tr><th class="selection-cell"><input type="checkbox" onclick="toggleAll(this,'ids')"></th><th>名称</th><th>品牌</th><th>单位</th><th>专属价</th><th>来源</th><th class="action-cell">操作</th></tr></thead>
   <tbody>{% for p in products %}
   <tr data-product-id="{{p.id}}">
-    <td class="selection-cell"><input form="bulkProductsForm" type="checkbox" name="ids" value="{{p.id}}"></td><td title="{{p.name}}">{{p.name}}{% if product_needs_completion(p) %}<span class="badge text-bg-warning ms-1" title="缺品牌：补全后便于区分同名同规格商品">待补全</span>{% endif %}</td><td title="{{p.brand}}">{{p.brand or ''}}</td><td>{{p.unit}}</td><td><a class="price-link" href="/products/{{p.id}}/edit#customerPrices" title="查看专属价格">查看</a></td>
+    <td class="selection-cell"><input form="bulkProductsForm" type="checkbox" name="ids" value="{{p.id}}"></td><td title="{{p.name}}">{{p.name}}{% if product_needs_completion(p) %}<span class="badge text-bg-warning ms-1" title="缺品牌：补全后便于区分同名同规格商品">待补全</span>{% endif %}</td><td title="{{p.brand}}">{{p.brand or ''}}</td><td>{{p.unit}}</td>
+    {# B-B8：只想看专属价 → 只读详情页（`?readonly=1`），不再把人扔进「编辑商品」表单。 #}
+    <td><a class="price-link" href="/products/{{p.id}}/edit?readonly=1#customerPrices" title="查看专属价格（只读）">查看</a></td>
     <td>{{ origin_label(p.origin) }}</td>
-    <td class="action-cell"><div class="action-wrap"><a class="ract" href="/products/{{p.id}}/edit" title="查看商品详情">查看详情</a><form class="ajax-delete-form" method="post" action="/products/{{p.id}}/delete"><button class="ract del" type="submit" title="删除商品">删除</button></form></div></td>
+    <td class="action-cell"><div class="action-wrap"><a class="ract" href="/products/{{p.id}}/edit?readonly=1" title="查看商品详情（只读）">查看详情</a><form class="ajax-delete-form" method="post" action="/products/{{p.id}}/delete"><button class="ract del" type="submit" title="删除商品">删除</button></form></div></td>
+  </tr>
+  {% else %}
+  {# D-E4：空表体此前 0 行 0 文案，看起来像页面坏了。给一行说清「下一步点哪里」。 #}
+  <tr class="empty-row">
+    <td colspan="7">
+      {% if q %}没有匹配「{{ q }}」的商品 —— 换个字试试，或点「清除信息」看全部。{% else %}还没有商品 · 点右上「＋ 新建商品」，或用 Excel 批量导入（模板已备好）{% endif %}
+    </td>
   </tr>
   {% endfor %}</tbody>
 </table>

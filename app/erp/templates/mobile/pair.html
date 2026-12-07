@@ -24,9 +24,15 @@
   <div class="pair-error">配对已锁定，约 {{ (lock_seconds // 60) + 1 }} 分钟后可再试。</div>
   {% endif %}
 
+  {#
+    输错一位时保留前 5 位（C13）：服务端只比对整体 hash，指不出是哪一位错，
+    但整页清空逼用户重打 6 位、而错 5 次就锁 5 分钟 —— 折中是保留已输入的前 5 位，
+    光标落在最后一格（由 mobile.js 聚焦第一个空位）。`prefill` 只可能是数字。
+  #}
   <div class="pair-code">
     {% for index in range(6) %}
     <input inputmode="numeric" pattern="[0-9]*" maxlength="1" name="digit{{ index }}"
+           value="{{ prefill[index] if index < prefill|length else '' }}"
            aria-label="第 {{ index + 1 }} 位" required>
     {% endfor %}
   </div>

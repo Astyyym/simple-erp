@@ -9,6 +9,24 @@
 {% endblock %}
 
 {% block body %}
+{# 手机能做什么 / 不能做什么（C1）：全站没有开单入口、桌面录入页在第二监听上是 404，
+   与其让店主到处找，不如在这里写清去路。这里是纯文案，没有任何写端。 #}
+<div class="group-label"><b>能做什么</b><span>只读</span></div>
+<div class="card set-card">
+  <div class="set-row">
+    <span class="grow">
+      <span class="t">手机上只能查账</span>
+      <span class="s">今日概览、单据、客户欠款、专属价都只是「看」</span>
+    </span>
+  </div>
+  <div class="set-row">
+    <span class="grow">
+      <span class="t">开单请回电脑</span>
+      <span class="s">同一 WiFi 下打开电脑上的开单页；开单、改单、作废、收款都在电脑端</span>
+    </span>
+  </div>
+</div>
+
 {# 设置页没有业务写端；「电脑地址」在 APK 里走原生桥改壳的 SharedPreferences，
    浏览器里没有桥，这一行保持静态展示。 #}
 <div class="group-label"><b>连接</b><span>只读</span></div>

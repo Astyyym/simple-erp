@@ -248,10 +248,13 @@ def save_first_run():
     **不能复用 `/settings/save`**：那个路由把表单里缺失的字段一律写成空串
     （`print_main_business`、`print_legal_note`、`ui_theme` …），
     而弹窗只提交公司名称与两项打印信息 —— 走通用保存会把主营业务、
-    法律句、主题、缩放等配置**全部清空**。这里只写自己负责的三个键。
+    法律句、主题、缩放等配置**全部清空**。这里只写自己负责的四个键
+    （店名 + 两项打印信息 + 引导已完成的开关）。
 
-    公司名称填成出厂默认值时不算完成引导：弹窗会继续按「稍后再说」的
-    冷却规则出现，避免用户点一下保存却等于什么都没设。
+    2026-12-08（D-首启 P4）：**保存成功即视为「引导已完成」** —— 沿用既有字段
+    `first_run_prompt_dismissed`，不再靠「店名是否改动」推断。原来只改打印信息、
+    店名仍是出厂值时保存一次，弹窗刷新后照样弹（实测 `modalPresent: true`），
+    用户看到的是「点了保存没反应」。以后想重新看到引导仍可在设置页手动打开。
     """
     form = request.form
     shop_name = (form.get("shop_name") or "").strip()
@@ -263,6 +266,7 @@ def save_first_run():
             "shop_name": shop_name,
             "print_order_phone": (form.get("print_order_phone") or "").strip(),
             "print_order_address": (form.get("print_order_address") or "").strip(),
+            "first_run_prompt_dismissed": True,
         })
         _reload_app_config()
         flash("已保存，打印单会带上这些信息。", "success")

@@ -57,12 +57,50 @@
   .order-workspace{display:block}
   .order-entry-area{min-width:0}
   .order-table-scroll{overflow-x:auto;max-width:100%}
+  /* 窄屏（1024/1100）会把列压到极限：单价输入框曾被压到 clientWidth 47px，
+     输入 1503.13 只看得见后 5 位，核对金额这一步直接失效。给输入框自己一个下限，
+     表格宁可横向滚动，也不能让要在屏幕上核对数字的框缩成 47px。 */
+  .order-table .unit-price{min-width:92px;font-variant-numeric:tabular-nums}
+  .order-table .quantity{min-width:44px;font-variant-numeric:tabular-nums}
+  /* 行内「×」：横向滚动时「清空」列会跑到容器外（实测 x=985 > 容器右界 947），
+     所以把清空动作再放一个到行首，任何时候都够得到。 */
+  .row-tool-btn.row-clear-btn:hover{color:var(--erp-danger, #b42318)}
+  .order-table-scroll-hint{display:none;font-size:12px;color:var(--erp-muted);padding:2px 0 0}
+  .order-table-scroll-hint.is-shown{display:block}
   /* 行工具条：放在表格正下方、随表横向滚动；左留白对齐「产品名称」列起点（序号列 50px）。 */
   .row-tools{display:flex;gap:8px;align-items:center;padding:8px 0 2px 50px;min-width:max-content}
   .suggest-list[popover]{position:fixed;inset:auto;margin:0;padding:0;box-sizing:border-box;color:var(--erp-ink);height:auto;min-width:min(240px,calc(100vw - 24px));max-width:calc(100vw - 24px)}
   /* 退货来源候选：每张单据固定一行（过长省略号），列表高度由 options.maxHeight 收紧，超出内部滚动。 */
   #returnSourceSuggestions .suggest-item{display:flex;align-items:baseline;gap:8px;white-space:nowrap;overflow:hidden}
   #returnSourceSuggestions .suggest-item small{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+
+  /* ---- 校验失败指到行（评审 A-P3 / D-E3 / X1） ----
+     旧版只把一句话挂在页面最底部的错误面板上，出错行 className 依旧是 ""：
+     一次填 6 行时，用户只能自己一行一行找。现在给那一行打 is-error，
+     左 3px 红边用 inset 阴影画（不占列宽、不会把相邻格挤偏），
+     输入格垫一层淡红底，用户的修改由 JS 立刻撤掉标记。 */
+  .order-table tbody tr.is-error > td:first-child { box-shadow: inset 3px 0 0 var(--erp-danger); }
+  .order-table tbody tr.is-error td { background: color-mix(in srgb, var(--erp-danger) 9%, transparent); }
+  .order-table tbody tr.is-error td input { background: transparent; }
+  .order-table tbody tr.is-error .readonly-total { background: color-mix(in srgb, var(--erp-danger) 9%, transparent); }
+  /* 错误面板跟着视线走：报错行在第 8 行时，面板如果留在页面最底就等于没提示。
+     只有「报错能指到行」时才浮动，纯页面级错误（没有行号）保持原位。 */
+  #saveErrorPanel.is-floating { position: sticky; bottom: 12px; z-index: 30; box-shadow: 0 10px 24px rgba(16, 24, 40, .18); }
+  /* 焦点可见（评审 A-P8）：全站只有 rgba(37,99,235,.11) 的 box-shadow，
+     屏幕上几乎看不出焦点落在哪一格。这里补一条实色 outline。 */
+  .form-control:focus-visible, .form-select:focus-visible { outline: 2px solid var(--erp-primary); outline-offset: 1px; }
+  /* 表格内的输入框占地紧，outline 收到格子内侧对齐（沿用上面的 -2px 口径）。 */
+  .order-table input:focus-visible { outline: 2px solid var(--erp-primary); outline-offset: -2px; }
+  /* 数量超出业务上限的软提示（评审 D-P6）：只提示、不拦输入 —— 后端保存时才硬拦。 */
+  .cell-soft-note { display: block; font-size: 11px; line-height: 1.25; color: var(--erp-danger); padding: 0 10px 4px; }
+  /* 「单价」表头下的常驻小字：售价唯一来源 = 该客户专属价，没有就得自己填。 */
+  .order-table thead th .th-hint { display: block; font-weight: 400; font-size: 10px; line-height: 1.2; opacity: .92; }
+  /* 当天历史默认折叠（评审 A-X7）：展开前只占一行，不与「开单」主任务抢注意力。 */
+  .today-history details > summary { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--erp-border); border-radius: 7px; background: var(--erp-surface-soft); color: var(--erp-ink); font-size: 13px; }
+  .today-history details > summary:hover { border-color: var(--erp-primary); color: var(--erp-primary); }
+  .today-history details > summary:focus-visible { outline: 2px solid var(--erp-primary); outline-offset: 2px; }
+  .today-history details[open] > summary { margin-bottom: 10px; }
+  .today-history details > summary::-webkit-details-marker { color: var(--erp-muted); }
 
   /* 无 blur 回退只刷「仍是玻璃底」的 tfoot/只读合计；表头已改实色，故意不列进来。 */
   @supports not ((-webkit-backdrop-filter:blur(1px)) or (backdrop-filter:blur(1px))){
@@ -74,7 +112,13 @@
   <div><h2>{{ ('编辑退货单' if is_return else '编辑销售单') if is_edit else ('新建退货单' if is_return else '新建销售单') }}</h2><p data-ui-hint>{{ '登记客户退回商品，金额将冲减应收账款。' if is_return else '按行录入商品，完成后保存并打开打印单。' }}</p></div>
   <div class="page-actions"><a class="btn btn-outline-secondary page-return" href="/orders/">返回单据管理</a></div>
 </div>
-<form method="post" action="{{ '/orders/' ~ order.id ~ '/edit' if is_edit else ('/orders/return/create' if is_return else '/orders/create') }}" id="orderForm" autocomplete="off">
+{# 脚本兜底条：整页 JS 一旦抛错（模板渲染出非法标识符、脚本 404 等），
+   页面原本会退回「原生整页 POST」——没有校验、没有结果提示、静默落库。
+   这里把保存禁掉并要求刷新，宁可不动，也不写脏单。 #}
+<div class="alert alert-danger d-none" id="orderScriptFallback" role="alert">
+  页面脚本没有正常加载，保存已禁用。请刷新页面重试；刷新后仍然出现，请把这句提示反馈给维护者。
+</div>
+<form method="post" onsubmit="return window.__erpOrderEntryReady === true;" action="{{ '/orders/' ~ order.id ~ '/edit' if is_edit else ('/orders/return/create' if is_return else '/orders/create') }}" id="orderForm" autocomplete="off">
   <input type="hidden" name="customer_id" id="customer_id" value="{{order.customer_id if is_edit else ''}}">
   <input type="hidden" name="request_key" value="{{order.request_key if is_edit else request_key|default('')}}">
   {% if is_edit %}<input type="hidden" name="version" value="{{order.version}}">{% endif %}
@@ -123,6 +167,7 @@
       <label class="form-label">单号</label>
       <input class="form-control form-control-lg" id="orderNoInput" name="order_no" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" value="{{order.order_no if is_edit else order_no}}" required readonly>
       <div data-ui-hint class="form-text">{{ '编辑保持原单号' if is_edit else '系统按 MD+所选日期+流水 自动生成' }}</div>
+      <div class="form-text d-none" id="orderNoStaleHint">取号失败，单号以保存结果为准</div>
     </div>
     <div class="col-2">
       <label class="form-label">状态</label>
@@ -143,13 +188,13 @@
     {% if is_return %}商品名称可直接手输：退货单只能选择已建档商品，没有匹配请先到「商品管理」建档。{% else %}商品名称可直接手输：命中已有商品会自动带出单位/单价；没有匹配则会新建商品档案（型号请直接写进名称，如 闸阀DN50）。{% endif %}
   </p>
   <div class="order-table-scroll"><table class="table table-bordered order-table" id="orderTable">
-    <thead class="table-light"><tr><th style="width:50px">序号</th><th style="min-width:340px">产品名称</th><th style="width:110px">单位</th><th style="width:120px">数量</th><th style="width:140px">单价(元)</th><th style="width:140px">金额</th><th style="width:80px">操作</th></tr></thead>
+    <thead class="table-light"><tr><th style="width:50px">序号</th><th style="min-width:340px">产品名称</th><th style="width:96px">单位</th><th style="width:96px">数量</th><th style="width:148px;min-width:104px">单价(元)<span class="th-hint" data-ui-hint>单价 = 该客户专属价；没有则留空手填</span></th><th style="width:140px">金额</th><th style="width:80px">操作</th></tr></thead>
     <tbody id="orderBody">
       {% set rows = items if is_edit else [none] %}
       {% for item in rows %}
       <tr>
         <td class="text-center row-no">{{loop.index}}</td>
-        <td class="product-picker"><div class="picker-row"><div class="row-copy-tools"><button type="button" class="row-tool-btn" data-row-action="copy" title="复制本行（Ctrl+D）" aria-label="复制本行"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><rect x="5.5" y="1.5" width="8" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3.5 4.5h-1a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button><button type="button" class="row-tool-btn" data-row-action="paste" title="粘贴本行" aria-label="粘贴本行"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><rect x="3" y="2.5" width="10" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="6" y="1" width="4" height="2.6" rx="1" fill="currentColor"/><path d="M5.5 7h5M5.5 10h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button></div><span class="row-copy-sep" aria-hidden="true"></span><input type="hidden" name="product_id" class="product-id" value="{{item.product_id if item else ''}}"><input type="hidden" name="source_item_id" class="source-item-id" value="{{item.source_item_id or ''}}"><input type="hidden" name="product_name" class="product-name" value="{{item.product_name if item else ''}}"><div class="suggest-wrap product-suggest-wrap"><input class="form-control form-control-sm picker-name-input" autocomplete="off" aria-label="第 {{loop.index}} 行产品名称" placeholder="输入或选择商品名" value="{{item.product_name if item else ''}}"><div class="suggest-list d-none product-suggestions" role="listbox" aria-label="商品建议"></div></div></div></td>
+        <td class="product-picker"><div class="picker-row"><div class="row-copy-tools"><button type="button" class="row-tool-btn" data-row-action="copy" title="复制本行（Ctrl+D）" aria-label="复制本行"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><rect x="5.5" y="1.5" width="8" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3.5 4.5h-1a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button><button type="button" class="row-tool-btn" data-row-action="paste" title="粘贴本行" aria-label="粘贴本行"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><rect x="3" y="2.5" width="10" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="6" y="1" width="4" height="2.6" rx="1" fill="currentColor"/><path d="M5.5 7h5M5.5 10h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button><button type="button" class="row-tool-btn row-clear-btn" title="清空本行" aria-label="清空本行" onclick="clearRow(this)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div><span class="row-copy-sep" aria-hidden="true"></span><input type="hidden" name="product_id" class="product-id" value="{{item.product_id if item else ''}}"><input type="hidden" name="source_item_id" class="source-item-id" value="{{item.source_item_id or ''}}"><input type="hidden" name="product_name" class="product-name" value="{{item.product_name if item else ''}}"><div class="suggest-wrap product-suggest-wrap"><input class="form-control form-control-sm picker-name-input" autocomplete="off" aria-label="第 {{loop.index}} 行产品名称" placeholder="输入或选择商品名" value="{{item.product_name if item else ''}}"><div class="suggest-list d-none product-suggestions" role="listbox" aria-label="商品建议"></div></div></div></td>
         <td><div class="unit-cell suggest-wrap"><input name="unit" class="unit form-control form-control-sm" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" placeholder="单位" aria-label="第 {{loop.index}} 行单位" aria-expanded="false" data-unit-options="{{ (unit_options or ['个','套','件'])|join('|') }}" value="{{item.unit if item else ''}}"><div class="suggest-list d-none unit-suggestions" role="listbox" aria-label="单位建议"></div></div></td>
         <td><input name="quantity" class="quantity" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" inputmode="decimal" placeholder="0" value="{{item.quantity if item else ''}}"></td>
         <td class="price-cell"><input name="unit_price" class="unit-price" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" inputmode="decimal" placeholder="0.00" value="{{cents_to_yuan(item.unit_price_cents) if item else ''}}"></td>
@@ -160,6 +205,8 @@
     </tbody>
     <tfoot><tr><th colspan="5" class="text-end p-2">合计</th><th class="p-2" id="grandTotal">0.00</th><th colspan="1"></th></tr></tfoot>
   </table>
+  <div class="order-table-scroll-hint" id="orderTableScrollHint">← 左右拖动表格可看到更多列（行首的 × 随时能清空本行）</div>
+  </div>
   <div class="row-tools" id="rowTools" role="group" aria-label="明细行工具">
     <button type="button" class="btn btn-outline-primary" id="addRowButton" onclick="addRow()">新增一行</button>
     <button type="button" class="btn btn-outline-secondary" id="removeRowButton" onclick="removeRow()" disabled>删除一行</button>
@@ -193,36 +240,55 @@
 {% if not is_edit %}
 <section class="today-history" aria-labelledby="todayHistoryTitle">
   <h3 id="todayHistoryTitle">当天历史开单</h3>
-  <p data-ui-hint class="small text-muted mb-3" id="todayHistoryDate">业务日期 · {{today}}（与录入、修改时间无关）</p>
-  <div class="table-responsive">
-    <table class="table table-hover align-middle">
-      <thead><tr><th>单号</th><th>客户</th><th>类型</th><th>金额</th><th>状态</th><th>操作</th></tr></thead>
-      <tbody id="todayHistoryRows">
-        {% for history_order in today_history %}
-        <tr>
-          <td>{{history_order.order_no}}</td><td>{{history_order.customer_name}}</td>
-          <td>{{'退货单' if history_order.order_type == 'return' else '销售单'}}</td>
-          <td>{{history_order.amount_display}}</td>
-          <td>{{'已打印' if history_order.status == 'printed' else '正式保存'}}</td>
-          <td><div class="history-actions">
-            <a class="btn btn-sm btn-outline-secondary" href="{{url_for('orders.view_order', order_id=history_order.id)}}">查看</a>
-            {% if history_order.editable %}<a class="btn btn-sm btn-outline-primary" href="{{url_for('orders.edit_order', order_id=history_order.id)}}">编辑</a>{% else %}<button class="btn btn-sm btn-outline-primary" type="button" disabled title="{{history_order.edit_block_reason}}" aria-disabled="true">编辑</button>{% endif %}
-          </div></td>
-        </tr>
-        {% else %}
-        <tr><td class="text-muted py-3" colspan="6">今天还没有正式保存或已打印的单据</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
+  <p data-ui-hint class="small text-muted mb-2" id="todayHistoryDate">业务日期 · {{today}}（与录入、修改时间无关）</p>
+  {# 默认折叠（评审 A-X7）：展开前首屏只有这一行，不再用一整张表
+     （4 行 × 4 个按钮 = 16 个可点目标）跟「开单」主任务抢注意力。
+     折叠状态不持久化：每次进页面都从「折叠」开始，展开后行为与旧版一致。 #}
+  <details id="todayHistoryDetails">
+    <summary id="todayHistorySummary">今天已开 {{ today_history|length }} 张 · 展开查看</summary>
+    <div class="table-responsive">
+      <table class="table table-hover align-middle">
+        <thead><tr><th>单号</th><th>客户</th><th>类型</th><th>金额</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody id="todayHistoryRows">
+          {% for history_order in today_history %}
+          <tr>
+            <td>{{history_order.order_no}}</td><td>{{history_order.customer_name}}</td>
+            <td>{{'退货单' if history_order.order_type == 'return' else '销售单'}}</td>
+            <td>{{history_order.amount_display}}</td>
+            <td>{{'已打印' if history_order.status == 'printed' else '正式保存'}}</td>
+            <td><div class="history-actions">
+              <a class="btn btn-sm btn-outline-secondary" href="{{url_for('orders.view_order', order_id=history_order.id)}}">查看</a>
+              {% if history_order.editable %}<a class="btn btn-sm btn-outline-primary" href="{{url_for('orders.edit_order', order_id=history_order.id)}}">编辑</a>{% else %}<button class="btn btn-sm btn-outline-primary" type="button" disabled title="{{history_order.edit_block_reason}}" aria-disabled="true">编辑</button>{% endif %}
+            </div></td>
+          </tr>
+          {% else %}
+          <tr><td class="text-muted py-3" colspan="6">今天还没有正式保存或已打印的单据</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
 </section>
 {% endif %}
 </div>
 </div>
 
+<script>
+/* 关单兜底必须比主脚本更早注册：主脚本是整页一块内联脚本，
+   一旦有语法错误就一块都不执行，onerror 是唯一还能动的东西。 */
+window.__erpOrderEntryReady = false;
+window.addEventListener('error', function () {
+  var bar = document.getElementById('orderScriptFallback');
+  if (bar) { bar.classList.remove('d-none'); }
+  ['saveButton', 'savePrintButton'].forEach(function (id) {
+    var btn = document.getElementById(id);
+    if (btn) { btn.disabled = true; btn.title = '页面脚本未加载，请刷新后再保存'; }
+  });
+});
+</script>
 <script type="application/json" id="productCatalog">{{ product_catalog|tojson }}</script>
 <script src="{{ url_for('static', filename='order-product-picker.js') }}?v=2"></script>
-<script src="{{ url_for('static', filename='order-entry-common.js') }}?v=5"></script>
+<script src="{{ url_for('static', filename='order-entry-common.js') }}?v=6"></script>
 <script>
 // v14/Phase 3：联想与金额格式化统一来自 order-entry-common.js（原先本页内联一份副本）。
 const { money, bindAutocomplete } = window.ErpOrderEntry;
@@ -306,6 +372,15 @@ const slipSize = {{ slip_size }};
 function orderDataRows(tbody) {
   return Array.from(tbody.querySelectorAll('tr:not(.slip-notice)'));
 }
+/* 键盘流（评审 A-P8）：选完客户就直接进第 1 行商品名。
+   旧版把焦点递给日期框（#orderDateInput）—— 日期和单号在开单时基本不用动，
+   这一递等于把「客户 → 商品 → 数量 → 保存」的键盘流断在第二步：
+   用户要用 ArrowDown+Enter 选完客户后，还得再过 3 段日期控件 + 1 个只读单号才到商品名。 */
+function focusFirstProductName() {
+  const firstRow = orderDataRows(document.getElementById('orderBody'))[0];
+  const target = firstRow && firstRow.querySelector('.picker-name-input');
+  if (target) target.focus();
+}
 /* 每 slipSize 行数据后插一行不可编辑提示，位置按数据行重排。
    提示行不带 name / 无输入控件，不参与表单提交；recalc 只遍历数据行，行号仍连续。 */
 function refreshSlipNotices() {
@@ -347,7 +422,8 @@ bindAutocomplete(
   c => {
     customerInput.value = c.name;
     document.getElementById('customer_id').value = c.id;
-    document.getElementById('orderDateInput').focus();
+    // 选完客户 → 第 1 行商品名（原先落在日期框上，见 focusFirstProductName 注释）。
+    focusFirstProductName();
   },
   () => { document.getElementById('customer_id').value = ''; },
   '无匹配项 · 保存时会新建该客户',
@@ -762,22 +838,42 @@ window.addEventListener('resize', ErpOrderEntry.closeFloatingProductSuggestions)
 {% if not is_edit %}
 const orderDateInput = document.getElementById('orderDateInput');
 const orderNoInput = document.getElementById('orderNoInput');
+const orderNoStaleHint = document.getElementById('orderNoStaleHint');
 let orderNoRefreshTimer = null;
+let orderNoSeq = 0;
+/* 改业务日期 → 只读单号框按新日期重取（评审 D-P7）。
+   后端保存时按 `order_date` 重新 `next_order_no()`，所以框里那个旧号只是**预览**；
+   不跟着变就会出现「框里 MD202612070003、落库 MD203001010001」，用户以为存错了。
+   参数名是 `date`（见 orders.py `api_next_order_no` 的 request.args.get("date")）。
+   取号失败就清空框并说明以保存结果为准 —— 留一个旧号在框里不如空着。 */
 const refreshOrderNo = async () => {
   if (!orderDateInput || !orderNoInput) return;
   const dateValue = orderDateInput.value;
   if (!dateValue) return;
+  const seq = (orderNoSeq += 1);
   try {
     const response = await fetch('/orders/api/next_order_no?date=' + encodeURIComponent(dateValue));
+    if (!response.ok) throw new Error('取号失败');
     const data = await response.json();
-    if (data && data.order_no) orderNoInput.value = data.order_no;
-  } catch (_) {}
+    if (seq !== orderNoSeq) return;          // 连改两次日期时，只认最后一次的响应
+    if (!data || !data.order_no) throw new Error('取号失败');
+    orderNoInput.value = data.order_no;
+    if (orderNoStaleHint) orderNoStaleHint.classList.add('d-none');
+  } catch (_) {
+    if (seq !== orderNoSeq) return;
+    orderNoInput.value = '';
+    if (orderNoStaleHint) orderNoStaleHint.classList.remove('d-none');
+  }
 };
 if (orderDateInput) {
-  orderDateInput.addEventListener('change', refreshOrderNo);
+  orderDateInput.addEventListener('change', () => {
+    clearTimeout(orderNoRefreshTimer);
+    refreshOrderNo();
+  });
+  // 原生日期控件逐段输入时只发 input：防抖 300ms，避免每敲一位就取一次号。
   orderDateInput.addEventListener('input', () => {
     clearTimeout(orderNoRefreshTimer);
-    orderNoRefreshTimer = setTimeout(refreshOrderNo, 180);
+    orderNoRefreshTimer = setTimeout(refreshOrderNo, 300);
   });
 }
 
@@ -798,6 +894,52 @@ let orderSaved = false;
 let allowHistoryNavigation = false;
 const saveButton = document.getElementById('saveButton');
 const savePrintButton = document.getElementById('savePrintButton');
+const todayHistorySummary = document.getElementById('todayHistorySummary');
+
+/* ---- 报错要指到行（评审 A-P3 / D-E3 / X1） ----
+   旧版：出错行 className 是 ""、单价框边框不变、错误面板挂在页面最底部 ——
+   填了 6 行时用户只能自己一行一行找「哪个数字不有效」。
+   现在后端/前端文案都带「第 N 行」，这里按行号找到那一行打 is-error（CSS 见 <style>），
+   面板改成粘在视口底部，并把这行滚到屏幕中间。 */
+function orderDataRowList() {
+  return orderDataRows(document.getElementById('orderBody'));
+}
+function rowNumberOf(tr) {
+  return orderDataRowList().indexOf(tr) + 1;
+}
+function rowNumberInMessage(message) {
+  const match = /第\s*(\d+)\s*行/.exec(String(message || ''));
+  return match ? Number(match[1]) : 0;
+}
+function clearRowErrorMarks() {
+  document.querySelectorAll('#orderBody tr.is-error').forEach(tr => tr.classList.remove('is-error'));
+  errorPanel.classList.remove('is-floating');
+}
+function markErrorRow(rowNumber) {
+  clearRowErrorMarks();
+  if (!(Number(rowNumber) > 0)) return null;
+  const tr = orderDataRowList()[Number(rowNumber) - 1];
+  if (!tr) return null;
+  tr.classList.add('is-error');
+  return tr;
+}
+/* 显示错误面板，并把焦点/滚动带到出事的那一行。
+   `row` 可直接传 <tr>（前端拦截时手上就有行），否则从文案里的「第 N 行」反查。 */
+function presentOrderError(message, row) {
+  const target = markErrorRow(row ? rowNumberOf(row) : rowNumberInMessage(message));
+  errorPanel.textContent = message;
+  errorPanel.classList.remove('d-none');
+  errorPanel.classList.toggle('is-floating', Boolean(target));
+  if (target) target.scrollIntoView({ block: 'center' });
+  return target;
+}
+/* 用户一动这一行就撤掉红标：标记是「这个值有问题」的一次性提示，不是持久状态。 */
+document.getElementById('orderBody').addEventListener('input', event => {
+  const tr = event.target.closest('tr');
+  if (!tr || !tr.classList.contains('is-error')) return;
+  tr.classList.remove('is-error');
+  if (!document.querySelector('#orderBody tr.is-error')) errorPanel.classList.remove('is-floating');
+});
 window.addEventListener('beforeunload', event => {
   if (!dirtyTracker.isDirty() || orderSaved || allowHistoryNavigation) return;
   event.preventDefault();
@@ -825,6 +967,10 @@ async function refreshTodayHistory() {
     });
     todayHistoryRows.replaceChildren();
     document.getElementById('todayHistoryDate').textContent = `业务日期 · ${data.date}（与录入、修改时间无关）`;
+    // 折叠状态下唯一可见的是这一行：保存后张数要跟着变，否则「今天已开 N 张」停在旧数。
+    if (todayHistorySummary) {
+      todayHistorySummary.textContent = `今天已开 ${data.orders.length} 张 · 展开查看`;
+    }
     if (!data.orders.length) {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
@@ -887,15 +1033,28 @@ orderForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (activeButton && activeButton.disabled) return;
 
-  // 数量一律留空（2026-11-25 用户口径）：填了商品忘了填数量，后端会**静默丢掉整行**
-  // （`_typed_rows_from_form` 只收「有名称且有数量」的行），单子照存、金额少算。
-  // 所以在这里拦一道，并把光标直接放到漏填的那一格，省得用户自己找。
+  // 一行明细都没有也照样能存成 ¥0.00 的正式单（评审 P0-2 实测）。
+  // 后端同步加了拦截，这里先拦是为了把焦点送到第 1 行商品名，而不是让人对着底部报错找。
+  const hasFilledRow = [...document.querySelectorAll('#orderBody tr:not(.slip-notice)')].some(tr => {
+    const nameField = tr.querySelector('.picker-name-input, .product-name');
+    const qtyField = tr.querySelector('.quantity');
+    return String((nameField && nameField.value) || '').trim() && String((qtyField && qtyField.value) || '').trim();
+  });
+  if (!hasFilledRow) {
+    presentOrderError('还没有商品明细：至少填写一行商品和数量再保存。');
+    const firstProduct = document.querySelector('#orderBody .picker-name-input, #orderBody .product-name');
+    if (firstProduct) { firstProduct.focus(); firstProduct.scrollIntoView({ block: 'center' }); }
+    return;
+  }
+
+  // 数量一律留空（2026-11-25 用户口径）：填了商品忘了填数量，
+  // 后端 `_typed_rows_from_form()` 现在会保留这一行并回「第 N 行还没填数量」（不再静默丢行）。
+  // 前端这一道是为了**先把光标放上去**，不用等一次 400ms 的往返才发现漏填。
   const missingQuantity = ErpOrderEntry.findRowMissingQuantity(document.getElementById('orderBody'));
   if (missingQuantity) {
-    errorPanel.textContent = '有一行填了商品但没有填数量，请补上数量再保存。';
-    errorPanel.classList.remove('d-none');
+    presentOrderError(`第 ${rowNumberOf(missingQuantity.row)} 行还没填数量：填了商品就要填数量，补上再保存。`,
+      missingQuantity.row);
     missingQuantity.input.focus();
-    missingQuantity.input.scrollIntoView({ block: 'center' });
     return;
   }
 
@@ -906,6 +1065,7 @@ orderForm.addEventListener('submit', async event => {
   if (activeButton) activeButton.textContent = '正在保存...';
   successPanel.classList.add('d-none');
   errorPanel.classList.add('d-none');
+  clearRowErrorMarks();
 
   try {
     const formData = new FormData(orderForm);
@@ -941,8 +1101,9 @@ orderForm.addEventListener('submit', async event => {
     }
   } catch (error) {
     if (orderSaved) return;
-    errorPanel.textContent = `订单未保存：${error.message || '请检查输入后重试'}`;
-    errorPanel.classList.remove('d-none');
+    // 后端文案都带「第 N 行」（见 orders.py `_validate_typed_rows`）：据此给那一行打红标、
+    // 把面板粘在视口底部并滚到该行 —— 而不是让人对着页面最底下的一句话自己找第 2 行。
+    presentOrderError(`订单未保存：${error.message || '请检查输入后重试'}`);
     if (savePrintButton) savePrintButton.disabled = false;
     if (saveButton) saveButton.disabled = false;
     if (activeButton) activeButton.textContent = restoreText;
@@ -982,13 +1143,59 @@ document.getElementById('orderBody').addEventListener('keydown', event => {
   if (target) target.focus();
 });
 
+/* 键盘流（评审 A-P8）：商品名按 Enter = 确认这一行，焦点交给同一行的数量格。
+   鼠标点选商品时 `applyProductToRow()` 最后一行就是 `tr.querySelector('.quantity').focus()`，
+   键盘路径对齐到同一处 —— 旧版 Enter 之后焦点仍留在商品名格，接着敲数字会接在商品名后面。
+   注意必须 preventDefault：输入框里的 Enter 默认动作是**提交表单**。 */
+document.getElementById('orderBody').addEventListener('keydown', event => {
+  const input = event.target;
+  if (!input.classList || !input.classList.contains('picker-name-input')) return;
+  if (event.key !== 'Enter') return;
+  const quantity = input.closest('tr')?.querySelector('.quantity');
+  if (!quantity) return;
+  event.preventDefault();
+  quantity.focus();
+});
+
+/* 数量上限软提示（评审 D-P6）：硬拦在后端 `_validate_typed_rows`（10,000,000），
+   这里只在离开数量格时把话说清楚，不阻塞输入 —— 大数量本身可能真是本单的内容。 */
+const MAX_LINE_QUANTITY = 10000000;
+function updateQuantitySoftNote(tr) {
+  const quantity = tr && tr.querySelector('.quantity');
+  const cell = quantity && quantity.closest('td');
+  if (!cell) return;
+  const note = cell.querySelector('.cell-soft-note');
+  const value = Number(String(quantity.value || '').trim());
+  if (!Number.isFinite(value) || value <= MAX_LINE_QUANTITY) {
+    if (note) note.remove();
+    return;
+  }
+  const message = '数量过大，最多 10,000,000';
+  if (note) { note.textContent = message; return; }
+  const fresh = document.createElement('span');
+  fresh.className = 'cell-soft-note';
+  fresh.setAttribute('role', 'status');
+  fresh.textContent = message;
+  cell.appendChild(fresh);
+}
+document.getElementById('orderBody').addEventListener('change', event => {
+  if (event.target.classList?.contains('quantity')) updateQuantitySoftNote(event.target.closest('tr'));
+});
+document.getElementById('orderBody').addEventListener('input', event => {
+  if (!event.target.classList?.contains('quantity')) return;
+  // 边输边撤：提示只在离开这一格时说话，不追着手指跑。
+  event.target.closest('td')?.querySelector('.cell-soft-note')?.remove();
+});
+
 /* 1-F：复制上一单 —— 按当前客户（未选则最近一张）取同类型最近一张有效单，带入明细。
    单价**不照抄**旧单：清空后交给 repriceRowsForCustomer() 按当前客户专属价重取，
    保持「单价取客户专属价、无则留空手输」的既有规则不被破坏。 */
 (() => {
   const btn = document.getElementById('copyLastOrderButton');
   if (!btn) return;
-  const orderType = {{ 'return' if is_return else 'sale' }};
+  /* tojson 必须留着：裸输出会渲染成 `const orderType = return;`，
+     在退货页是语法错误，整段脚本（新增行/原单关联/提交拦截）全部不执行。 */
+  const orderType = {{ ('return' if is_return else 'sale') | tojson }};
   btn.addEventListener('click', async () => {
     const customerId = document.getElementById('customer_id').value || '';
     let payload;
@@ -1031,5 +1238,19 @@ document.getElementById('orderBody').addEventListener('keydown', event => {
     repriceRowsForCustomer();
   });
 })();
+
+/* 明细表横向滚动提示：只有真的滚得动才显示，否则窄屏用户不知道右边还有列。 */
+(() => {
+  const scroller = document.querySelector('.order-table-scroll');
+  const hint = document.getElementById('orderTableScrollHint');
+  if (!scroller || !hint) return;
+  const sync = () => hint.classList.toggle('is-shown', scroller.scrollWidth - scroller.clientWidth > 8);
+  window.addEventListener('resize', sync);
+  sync();
+  if (window.ResizeObserver) { new ResizeObserver(sync).observe(scroller); }
+})();
+
+/* 走到这里说明整块脚本解析并执行完毕 —— 允许提交（见 form 的 onsubmit 兜底）。 */
+window.__erpOrderEntryReady = true;
 </script>
 {% endblock %}

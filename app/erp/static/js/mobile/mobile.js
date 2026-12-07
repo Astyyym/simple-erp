@@ -56,7 +56,10 @@
       form.addEventListener('submit', function () {
         pairCodeField.value = collect();
       });
-      if (digitInputs[0]) { digitInputs[0].focus(); }
+      // 聚焦第一个空格：配对失败时服务端会预填前 5 位（只清最后一位），
+      // 那时用户要改的是第 6 格，把光标扔回第 1 格等于又让他重打一遍。
+      var firstEmpty = digitInputs.filter(function (input) { return !input.value; })[0];
+      (firstEmpty || digitInputs[0]).focus();
     }
   }
 

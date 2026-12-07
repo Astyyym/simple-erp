@@ -167,7 +167,9 @@ def test_pdf_template_context_cannot_receive_flask_globals_or_secret_config(monk
     assert 'erp_config' not in context
     assert 'request' not in context and 'g' not in context and 'session' not in context
     assert set(context) == {'snapshot', 'documents', 'config', 'cents_to_yuan', 'format_quantity'}
-    assert set(context['config']) == {'shop_name'}
+    # 2026-12-07（B 报告 B1）：白名单扩到「店名 + 订货电话」两个键 —— 对账单页眉要能
+    # 印出「哪家店、打哪个电话」。白名单本身不放松：仍是显式列举，secret 键不得进入。
+    assert set(context['config']) == {'shop_name', 'print_order_phone'}
     assert 'SECRET-CONFIG-SENTINEL' not in json.dumps(context, default=str)
 
 

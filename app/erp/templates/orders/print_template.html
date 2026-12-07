@@ -127,6 +127,35 @@
       font-weight: 400;
       line-height: 1.3;
     }
+    /*
+      续联紧凑抬头（2026-12-07，A-开单主线 P7）：第 2 张起每张纸都要能自己回答
+      「这是谁的单、哪天、哪一号、共几张」。改前 `.header` 在 slips 循环外面，
+      只有第 1 张有抬头；第 2 张开头直接是明细表，客户签收签在第 2 张却找不到单号。
+      第 1 张仍用完整大字抬头（`.header`，高度不变 —— 这是不把 10 行明细挤到第 2 张的硬约束），
+      第 2 张起用这一行紧凑抬头，占高约 4.4mm，而第 2 张比第 1 张少了一整块 21.8mm 的大抬头，
+      余量充足。页脚签字栏仍只留在最后一联（`.bottom` 在循环外，别动）。
+      用 display:table 而不是 flex：同一份模板还要在 WeasyPrint 里排版，
+      与已验收的 `.meta` 用同一种三格做法。
+    */
+    .slip-head {
+      display: table;
+      width: 100%;
+      table-layout: fixed;
+      font-size: 13px;
+      line-height: 1.15;
+      margin: 0 0 1.2mm 0;
+      padding-bottom: 0.5mm;
+      border-bottom: 1px solid #333;
+    }
+    .slip-head span {
+      display: table-cell;
+      vertical-align: bottom;
+      overflow-wrap: anywhere;
+    }
+    .slip-head span:nth-child(1) { width: 40%; text-align: left; }
+    .slip-head span:nth-child(2) { width: 21%; text-align: center; }
+    .slip-head span:nth-child(3) { width: 26%; text-align: right; }
+    .slip-head span:nth-child(4) { width: 13%; text-align: right; font-weight: 700; }
     /* 强制换联：本张收口后，下一块明细从新的一联开始。 */
     .slip-break { break-after: page; page-break-after: always; }
     .bottom {
@@ -182,6 +211,24 @@
       {# E6：作废单打印件加「已作废」水印。用 order.status is defined 守卫，
          兼容设置页样张上下文（无 status 键）。 #}
       {% if order.status is defined and order.status == 'void' %}<div class="watermark">已作废</div>{% endif %}
+      {# 单联容量来自 config.slip_size（P6 起可在设置页选 6/8/10/12，默认 10）。
+         打印 4 个渲染点与三个录入页模板同源，模板内不再写死数字：
+         context processor 覆盖三个走 render_template 的渲染点，
+         utils/purchase_pdf.py 直渲模板、显式传值。
+         每 slip_size 行自成一张纸：块内明细 + 本张合计（末块换成本单合计）+ 非末块追加续打提示，
+         末块之后才跟页脚（订货电话/签字/备注），保证页脚永远只落在最后一联。
+
+         2026-12-07（A-开单主线 P7）：抬头也搬进了这个循环 ——
+         改前 `.header` 在循环外面，第 2 张纸开头直接是明细表，客户签收签在第 2 张上，
+         那张纸上却找不到客户名和单号（实测 16 行单的第 2 页只有「订货电话/…/备注」+ 明细 11–16）。
+         现在第 1 张仍是完整大字抬头（**高度不变**，否则 10 行明细会被挤到第 2 张 ——
+         行数契约见 tests/test_slip_geometry_tiers.py），第 2 张起换成一行紧凑抬头：
+         客户 · 日期 · 单号 · 第 N/M 张。 #}
+      {% set slips = (items | batch(slip_size) | list) or [[]] %}
+      {% set slip_count = slips | length %}
+      {% for chunk in slips %}
+      {% set slip_base = loop.index0 * slip_size %}
+      {% if loop.first %}
       <div class="header">
         <h1>{{config.shop_name}}</h1>
         <div class="subtitle">{{document_title or ('退货清单' if order.order_type == 'return' else '销售清单')}}</div>
@@ -194,16 +241,16 @@
         </div>
         {% if document_direction %}<div class="legal-note">交易方向：{{document_direction}} · 业务金额按本单正金额展示</div>{% endif %}
       </div>
-
-      {# 单联容量来自 config.slip_size（P6 起可在设置页选 6/8/10/12，默认 10）。
-         打印 4 个渲染点与三个录入页模板同源，模板内不再写死数字：
-         context processor 覆盖三个走 render_template 的渲染点，
-         utils/purchase_pdf.py 直渲模板、显式传值。
-         每 slip_size 行自成一张纸：块内明细 + 本张合计（末块换成本单合计）+ 非末块追加续打提示，
-         末块之后才跟页脚（订货电话/签字/备注），保证页脚永远只落在最后一联。 #}
-      {% set slips = (items | batch(slip_size) | list) or [[]] %}
-      {% for chunk in slips %}
-      {% set slip_base = loop.index0 * slip_size %}
+      {% else %}
+      {# 续联抬头：与第 1 张同样的四要素，但只有一行（约 4.4mm）。
+         第 2 张比第 1 张少了一整块约 21.8mm 的大抬头，所以这一行永远有地方放。 #}
+      <div class="slip-head">
+        <span>{{object_role|default('客户')}}: {{order.customer_name}}</span>
+        <span>日期: {{order.order_date}}</span>
+        <span>单号: {{order.order_no}}</span>
+        <span>第 {{loop.index}}/{{slip_count}} 张</span>
+      </div>
+      {% endif %}
       <table class="items">
         <colgroup>
           <!-- 连续纸版心 201.3mm；列宽用 mm 定死，合计正好 201.3mm，不溢出右缘。 -->

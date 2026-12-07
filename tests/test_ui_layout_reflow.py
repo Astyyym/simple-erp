@@ -320,7 +320,10 @@ def test_advanced_filter_button_and_outlined_row_actions():
 
     行操作要真造一张单据才渲染得出来（空列表会让断言假失败）。
     """
-    for path in ("/orders/", "/analytics/"):
+    # 2026-12-07（A-开单主线 X3）：单据管理页的「类型 / 状态」已提到常驻条件行，
+    # 本页不再有冷门条件需要折叠，所以只有数据分析页还留「高级筛选」按钮与面板。
+    # 下面两段各页共用的样式断言仍然对**两页**都成立（样式本体在 base.html）。
+    for path in ("/analytics/",):
         html = _html(path)
         assert 'class="filter-advanced-toggle"' in html, path
         assert 'class="filter-advanced-panel"' in html, path

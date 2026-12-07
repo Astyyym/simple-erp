@@ -52,7 +52,8 @@
   {% if price.customer_deleted %}
   <div class="row" style="cursor:default">
   {% else %}
-  <a class="row" href="{{ url_for('mobile.customer_detail', customer_id=price.customer_id) }}">
+  {# back= 本页 URL（含搜索/排序/customer_id）：客户详情返回时筛选还在（C8） #}
+  <a class="row" href="{{ url_for('mobile.customer_detail', customer_id=price.customer_id, back=request.full_path) }}">
   {% endif %}
     <span class="grow">
       <span class="t">{{ price.customer_name }}{% if price.customer_deleted %} <span class="muted-note">已删除</span>{% endif %}</span>

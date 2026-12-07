@@ -4,10 +4,33 @@
   .dashboard-head{display:flex;align-items:flex-end;justify-content:space-between;margin-bottom:16px}.dashboard-head h1{margin:0}
   .day-chip{display:flex;flex-direction:column;align-items:flex-end;gap:2px;color:var(--erp-muted);font-size:12px}.day-chip strong{color:var(--erp-ink);font-size:13px;font-variant-numeric:tabular-nums}
   /* 2026-10-24 用户要求：指标卡补齐「拿货单 / 退拿货单」，与手机端今日概览的四类对齐。
-     五张卡一行：净业务额吃宽（1.45fr），四类各一列 —— 四类**不相加**，所以每张只报笔数。 */
-  .metric-grid{display:grid;grid-template-columns:minmax(0,1.45fr) repeat(4,minmax(0,1fr));gap:10px;margin-bottom:15px}
+     四类**不相加**，所以每张只报笔数。
+     2026-12-08（B-账款 B9）：再补一张「应收合计」卡 —— 首页原来一个「欠款/应收」都没有，
+     而库里 12 家欠款合计 ¥16,796.79。宽档四列两行：两张金额卡（今日净业务额、应收合计）
+     各吃 2 列（够放 `¥16,796.79` 这种 10 位数），四张笔数卡各占 1 列排成一行。 */
+  .metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:15px}
+  .metric-card.net-card,.metric-card.receivable-card{grid-column:span 2}
   .metric-card{min-width:0;min-height:112px;padding:14px 15px;background:var(--erp-glass-bg-strong);border:1px solid var(--erp-glass-border);border-radius:var(--erp-radius);box-shadow:var(--erp-shadow);-webkit-backdrop-filter:blur(var(--erp-glass-blur)) saturate(1.15);backdrop-filter:blur(var(--erp-glass-blur)) saturate(1.15)}
   .metric-card.net-card{border-color:color-mix(in srgb,var(--erp-primary) 32%,var(--erp-border))}.metric-head{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--erp-muted);font-size:12px;font-weight:650}.metric-period{padding:2px 6px;color:var(--erp-primary);background:var(--erp-primary-soft);border-radius:4px;font-size:11px}.metric-value{margin:10px 0 4px;color:var(--erp-ink);font-size:27px;font-weight:720;line-height:1.15;font-variant-numeric:tabular-nums}.metric-value.count{font-size:23px}.metric-help{margin:0;color:var(--erp-muted);font-size:12px}
+  /* 应收合计卡（2026-12-08）：整张卡就是通往账款页「只看欠款 + 金额倒序」的链接。
+     副行是数据（几家欠款 / 最大一家），所以**不带 data-ui-hint** —— 关掉界面说明文字
+     也不该把这条数字藏起来。 */
+  .metric-card.receivable-card{display:block;color:inherit;text-decoration:none;border-color:color-mix(in srgb,var(--erp-danger) 26%,var(--erp-border))}
+  .receivable-card:hover{border-color:color-mix(in srgb,var(--erp-danger) 48%,var(--erp-border))}
+  .receivable-card:focus-visible{outline:2px solid var(--erp-primary);outline-offset:2px}
+  .metric-card.receivable-card .metric-period{color:var(--erp-danger);background:rgba(199,53,53,.08)}
+  .receivable-note{margin:0;color:var(--erp-muted);font-size:12px;line-height:1.5}
+  .receivable-note strong{color:var(--erp-ink);font-weight:650}
+  .receivable-more{color:var(--erp-primary);font-weight:650}
+  /* 空库首启引导条（D-首启 C1/C2/C3）：只在客户 / 商品 / 单据三者全空时出现，
+     三步是链接，另给一条 Excel 批量导入入口。有数据时整条不渲染。 */
+  .firstrun-guide{margin:0 0 15px;padding:13px 16px;border:1px solid color-mix(in srgb,var(--erp-primary) 28%,var(--erp-border));border-radius:var(--erp-radius);background:var(--erp-primary-soft)}
+  .firstrun-guide-lead{margin:0;color:var(--erp-ink);font-size:14px;line-height:1.7}
+  .firstrun-guide-lead a{color:var(--erp-primary);font-weight:650;text-decoration:underline;text-underline-offset:3px}
+  .firstrun-guide-lead a:hover{color:var(--erp-primary-hover)}
+  .firstrun-guide-arrow{padding:0 6px;color:var(--erp-muted)}
+  .firstrun-guide-import{display:inline-block;margin-top:6px;color:var(--erp-primary);font-size:13px;font-weight:650;text-decoration:none}
+  .firstrun-guide-import:hover{text-decoration:underline}
   .dashboard-layout{width:100%;margin:0 auto}
   /* 2026-11-09 用户要求：撤掉右侧「快速操作」竖排卡（开单与各页入口已由左侧栏承担），
      工作台改单列铺满，指标 / 最近业务 / 日常流程依次占满整宽，表格不再被 250px 挤窄。 */
@@ -22,8 +45,13 @@
   }
   .workspace-panel h3{margin:0 0 12px}
   .flow{display:grid;grid-template-columns:repeat(4,1fr);gap:0}
-  .flow-step{position:relative;padding:14px 16px;background:var(--erp-glass-bg-strong);border:1px solid var(--erp-glass-border)}
+  .flow-step{position:relative;display:block;padding:14px 16px;background:var(--erp-glass-bg-strong);border:1px solid var(--erp-glass-border);color:inherit;text-decoration:none}
   .flow-step:not(:last-child){border-right:0}
+  /* 空库时四步变链接（有数据时仍是纯文本），给可点的那几格补 hover/focus 反馈。 */
+  a.flow-step:hover{background:var(--erp-primary-soft);border-color:color-mix(in srgb,var(--erp-primary) 30%,var(--erp-border))}
+  a.flow-step:focus-visible{outline:2px solid var(--erp-primary);outline-offset:2px}
+  a.flow-step b{color:var(--erp-primary)}
+  .flow-step small{display:block;margin-top:2px;color:var(--erp-muted);font-size:12px}
   .flow-step:first-child{border-radius:7px 0 0 7px}.flow-step:last-child{border-radius:0 7px 7px 0}
   .flow-step b{display:block;font-size:13px}
   .recent-panel{margin-bottom:14px;overflow:hidden;background:var(--erp-glass-bg);border:1px solid var(--erp-glass-border);border-radius:var(--erp-radius);box-shadow:var(--erp-glass-shadow);-webkit-backdrop-filter:blur(var(--erp-glass-blur)) saturate(1.15);backdrop-filter:blur(var(--erp-glass-blur)) saturate(1.15)}
@@ -34,14 +62,18 @@
      避免同一件事提示两次）。表单直接 POST 到设置保存路由，字段名与设置页一致。 */
   .firstrun-modal{position:fixed;inset:0;z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(15,20,30,.45)}
   .firstrun-modal.d-none{display:none!important}
-  .firstrun-dialog{width:min(560px,100%);max-height:calc(100vh - 40px);overflow:auto;padding:22px 22px 16px;border:1px solid var(--erp-border);border-radius:12px;background:var(--erp-surface);color:var(--erp-ink);box-shadow:0 20px 56px rgba(0,0,0,.24)}
+  .firstrun-dialog{position:relative;width:min(560px,100%);max-height:calc(100vh - 40px);overflow:auto;padding:22px 22px 16px;border:1px solid var(--erp-border);border-radius:12px;background:var(--erp-surface);color:var(--erp-ink);box-shadow:0 20px 56px rgba(0,0,0,.24)}
+  /* 2026-12-08（D-首启 P4）：补右上 × —— 之前只有三个按钮，改不改店名都得点其中一个。 */
+  .firstrun-close{position:absolute;top:10px;right:10px;display:grid;place-items:center;width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:var(--erp-muted);font-size:22px;line-height:1;cursor:pointer}
+  .firstrun-close:hover{background:var(--erp-surface-soft);color:var(--erp-ink)}
+  .firstrun-close:focus-visible{outline:2px solid var(--erp-primary);outline-offset:2px}
   .firstrun-dialog h2{margin:0 0 6px;font-size:19px}
   .firstrun-lead{margin:0 0 16px;color:var(--erp-muted);font-size:13px;line-height:1.6}
   .firstrun-dialog .form-label{margin-bottom:4px;font-size:13px;font-weight:650}
   .firstrun-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:16px}
   .firstrun-actions .firstrun-spacer{flex:1 1 auto}
   .firstrun-tip{margin:10px 0 0;color:var(--erp-muted);font-size:12px;line-height:1.5}
-  @media(max-width:1100px){.dashboard-main{gap:14px}.dashboard-head{align-items:flex-start;flex-direction:column;gap:8px}.day-chip{align-items:flex-start;text-align:left}/* 五张指标卡：窄档回落两列，净业务额独占一行（1.45fr 的宽卡压到 1/2 会裁数字）。 */ .metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metric-card.net-card{grid-column:1/-1}.flow{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.flow-step,.flow-step:first-child,.flow-step:last-child{border:1px solid var(--erp-border);border-radius:7px}}
+  @media(max-width:1100px){.dashboard-main{gap:14px}.dashboard-head{align-items:flex-start;flex-direction:column;gap:8px}.day-chip{align-items:flex-start;text-align:left}/* 六张指标卡：窄档回落两列，净业务额独占一行（宽卡压到 1/2 会裁数字）；应收合计回到单列，跟其余卡一起两列排。 */ .metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metric-card.net-card{grid-column:1/-1}.metric-card.receivable-card{grid-column:auto}.flow{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.flow-step,.flow-step:first-child,.flow-step:last-child{border:1px solid var(--erp-border);border-radius:7px}}
   @media(max-width:760px){.sidebar{display:none}.content{height:calc(100% - 20px);margin:10px;border-radius:18px}.page-topbar{padding:0 12px}.page-body{padding:15px 11px 22px}.dashboard-main{gap:14px}.dashboard-head{align-items:flex-start;flex-direction:column;gap:8px}.day-chip{align-items:flex-start}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.metric-card{min-height:108px;padding:12px}.metric-card.net-card{grid-column:1/-1}.metric-value{font-size:24px}.recent-head{align-items:flex-start;flex-direction:column}.recent-table-wrap{overflow:visible}.recent-table{min-width:0}.recent-table thead{display:none}.recent-table,.recent-table tbody{display:block;width:100%}.recent-table tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 9px;padding:10px;border-top:1px solid var(--erp-border)}.recent-table tbody td{min-width:0;padding:2px 0;border:0}.recent-table tbody td:nth-child(1){grid-column:1/-1}.recent-table tbody td:nth-child(2){grid-column:1/-1;color:var(--erp-muted)}.recent-table tbody td:nth-child(3){grid-column:1;color:var(--erp-muted);font-size:12px}.recent-table tbody td:nth-child(4){grid-column:2;color:var(--erp-muted);text-align:right;font-size:12px}.recent-table tbody td:nth-child(5){grid-column:1}.recent-table tbody td:nth-child(6){grid-column:2;text-align:right}}
   @supports not ((-webkit-backdrop-filter:blur(1px)) or (backdrop-filter:blur(1px))){
     .workspace-panel,.metric-card,.recent-panel{background:var(--erp-surface)}
@@ -56,6 +88,8 @@
   {% if first_run_prompt_due %}
   <div class="firstrun-modal" id="firstRunModal" role="dialog" aria-modal="true" aria-labelledby="firstRunTitle" aria-describedby="firstRunLead">
     <div class="firstrun-dialog">
+      {# ×/Esc 只是**本次关掉**（不改配置）：想彻底不再出现仍走「不再提示」。 #}
+      <button type="button" class="firstrun-close" id="firstRunClose" aria-label="关闭引导" title="关闭（Esc）">×</button>
       <h2 id="firstRunTitle">先花一分钟，把单据抬头设好</h2>
       <p class="firstrun-lead" id="firstRunLead">
         这三项会印在每一张销售单、退货单、拿货单的抬头和页脚上。现在填一次，以后不用再管；
@@ -94,6 +128,15 @@
     </div>
   </div>
   {% endif %}
+  {# 2026-12-08（D-首启 C1/C2/C3）：空库首启原来只有五个 ¥0.00 和一串不能点的纯文本步骤，
+     没有任何「下一步」。客户 / 商品 / 单据三者全空时给出这条引导 —— 三步都是链接，
+     走到客户页就能用「批量导入」把旧软件的 Excel 搬过来。 #}
+  {% if first_run_empty %}
+  <section class="firstrun-guide" id="firstRunGuide" aria-label="第一次使用引导">
+    <p class="firstrun-guide-lead">第一次用？<a href="/customers/">先建客户</a><span class="firstrun-guide-arrow" aria-hidden="true">→</span><a href="/products/">建商品</a><span class="firstrun-guide-arrow" aria-hidden="true">→</span><a href="/orders/new">开第一单</a></p>
+    <a class="firstrun-guide-import" id="firstRunImport" href="{{ url_for('customers.list_customers') }}">用 Excel 批量导入（模板已备好）<span aria-hidden="true">→</span></a>
+  </section>
+  {% endif %}
   <section class="dashboard-main" aria-label="工作台概况与最近业务">
     <div class="dashboard-head">
       <div><h1>业务工作台</h1></div>
@@ -104,7 +147,26 @@
         <div class="metric-head"><span>今日净业务额</span><span class="metric-period">今日</span></div>
         <p class="metric-value" id="netAmount">¥{{ cents_to_yuan(today_net_amount_cents) }}</p>
         <p data-ui-hint class="metric-help">按单据日期统计；销售为正，退货为负</p>
+        {% if not has_documents %}
+        {# 空库时补一句口径说明：五个 ¥0.00 不会自己解释「为什么还是 0」。 #}
+        <p class="receivable-note" id="netEmptyNote">还没有单据时不计入；开第一单后这里显示今天卖货减退货的净额。</p>
+        {% endif %}
       </article>
+      {# 应收合计（B-账款 B9）：数据来自服务层 customer_balance_map()，与账款页同一口径。
+         整张卡是链接 —— 点进去就是「只看欠款 + 金额从多到少」，第一行即欠最多那家。 #}
+      <a class="metric-card receivable-card" id="receivableCard"
+         href="{{ url_for('accounts.accounts', sort='balance', order='desc', debt_only=1) }}"
+         aria-label="应收合计 ¥{{ cents_to_yuan(receivable_total_cents) }}，{{ receivable_debtor_count }} 家欠款，查看欠款最多的客户">
+        <div class="metric-head"><span>应收合计</span><span class="metric-period">全部往来</span></div>
+        <p class="metric-value" id="receivableTotal">¥{{ cents_to_yuan(receivable_total_cents) }}</p>
+        <p class="receivable-note" id="receivableNote">
+          {%- if receivable_debtor_count -%}
+          {{ receivable_debtor_count }} 家欠款 · 最大 <strong>{{ top_debtor_name }}</strong> ¥{{ cents_to_yuan(top_debtor_cents) }}
+          {%- else -%}
+          还没有客户欠款 · 收款后余额自动回零
+          {%- endif -%}
+        </p>
+      </a>
       <article class="metric-card">
         <div class="metric-head"><span>销售单</span><span class="metric-period">今日</span></div>
         <p class="metric-value count" id="salesCount">{{ today_sales_count }} 笔</p>
@@ -157,13 +219,45 @@
     </section>
     <div class="workspace-panel">
       <h3>日常业务流程</h3>
+      {# 空库时这四步变成链接（原来整页唯一能点的地方是侧栏「开单」），
+         有数据时保持原样：纯文本说明，不额外加可点入口。 #}
       <div class="flow">
+        {% if first_run_empty %}
+        <a class="flow-step" href="/customers/"><b>1. 维护资料</b><small>先建客户和商品</small></a>
+        <a class="flow-step" href="/orders/new"><b>2. 销售 / 退货</b><small>开第一张单</small></a>
+        <a class="flow-step" href="/orders/"><b>3. 打印单据</b><small>打给客户签字</small></a>
+        <a class="flow-step" href="/accounts/"><b>4. 核对账款</b><small>看谁还欠着</small></a>
+        {% else %}
         <div class="flow-step"><b>1. 维护资料</b></div>
         <div class="flow-step"><b>2. 销售 / 退货</b></div>
         <div class="flow-step"><b>3. 打印单据</b></div>
         <div class="flow-step"><b>4. 核对账款</b></div>
+        {% endif %}
       </div>
     </div>
   </section>
   </div>
+  {# 首跑弹窗的 ×/Esc 关闭（P4）。放在内容块末尾：DOM 就绪即绑定，不依赖 base 的脚本。 #}
+  <script>
+    (function () {
+      var modal = document.getElementById('firstRunModal');
+      if (!modal) return;
+      function close() {
+        modal.classList.add('d-none');
+        modal.setAttribute('aria-hidden', 'true');
+      }
+      var button = document.getElementById('firstRunClose');
+      if (button) button.addEventListener('click', close);
+      document.addEventListener('keydown', function (event) {
+        if (event.key !== 'Escape') return;
+        if (modal.classList.contains('d-none')) return;
+        event.preventDefault();
+        close();
+      });
+      // 提交（保存 / 稍后再说 / 不再提示）都先就地关掉，避免「点了没反应还挡着」。
+      modal.querySelectorAll('form').forEach(function (form) {
+        form.addEventListener('submit', close);
+      });
+    })();
+  </script>
 {% endblock %}

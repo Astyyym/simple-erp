@@ -215,7 +215,8 @@ def settings_reconciliation_preview_context() -> dict:
     for document in documents:
         type_totals[document["order"]["order_type"]] += document["order"]["total_amount_cents"]
     return {
-        "config": {"shop_name": load_config()["shop_name"]},
+        "config": {"shop_name": load_config()["shop_name"],
+                   "print_order_phone": load_config().get("print_order_phone", "")},
         "snapshot": {
             "customer": {"name": "预览客户（示例）", "phone": "", "address": ""},
             "start_date": "2026-01-01",
@@ -233,6 +234,11 @@ def settings_reconciliation_preview_context() -> dict:
                 "end_balance_cents": sum(type_totals.values()) - 20000,
                 "payment_cents": -20000,
                 "adjustments_cents": 0,
+                # 与真实打印上下文同形（`_funds_section` 的同一批字段）：样张也要印
+                # 「期初应收（至 2025-12-31）/ 本期净变动 / 本期末应收」与页眉对账日期。
+                "start_label_date": "2025-12-31",
+                "print_date": "2026-02-01",
+                "current_balance_cents": sum(type_totals.values()) - 20000,
             },
         },
         "documents": documents,
@@ -585,7 +591,9 @@ def _render_reconciliation_template(template: str, **context) -> str:
 def generate_reconciliation_pdf(snapshot_id: int) -> Path:
     context = get_reconciliation_print_context(snapshot_id)
     settings = load_config()
-    config = {key: settings[key] for key in ("shop_name",)}
+    # 白名单制：只放纸面真要用的 config 键（店名 + 订货电话）。B1 要求页眉能看出
+    # 「是谁家开的对账单」，客户打电话回来找不到人时这张纸就没用了。
+    config = {key: settings.get(key, "") for key in ("shop_name", "print_order_phone")}
     html = _render_reconciliation_template(
         "accounts/reconciliation_pdf.html",
         **context,

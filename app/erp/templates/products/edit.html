@@ -10,13 +10,28 @@
   已随旧系统整体删除；商品档案只剩「名称 / 品牌 / 单位」加只读的客户专属价，单位也不再被锁定。
   两个 form 各自独立（基本信息 / 图片），所以「保存」留在主表单底部，不搬到页头。
 #}
+{#
+  B-B8（2026-12 实测）：商品列表的「专属价 查看」原先直接指向 `/products/{id}/edit#customerPrices`，
+  点进去 h1 是「编辑商品」，同页有名称/品牌/单位输入、图片上传和保存按钮 ——
+  只想偷看「这家多少钱」，却站在一个能把商品档案改坏的表单里。
+  现在 `?readonly=1` 走同一份数据的**只读版**（`view_only`）：
+    · 标题「商品详情」；
+    · 名称/品牌/单位改成 dt/dd 文字展示，页面里不出现任何可提交控件；
+    · 不渲染图片上传按钮与上传弹窗；
+    · 客户专属价表照旧（这才是用户来的目的）；
+    · 底部只给一个「编辑此商品」跳回可写版。
+#}
 {% set missing_keys = product_missing_keys(product) %}
+{% set view_only = view_only|default(false) %}
 <header class="page-header">
-  <h2>编辑商品</h2>
-  {% if missing_keys %}
+  <h2>{{ '商品详情' if view_only else '编辑商品' }}</h2>
+  {% if missing_keys and not view_only %}
   <span class="completion-chip" title="补全后会自动退出「待补全」筛选">待补全 · 缺{{ product_missing_summary(product) }}</span>
   {% endif %}
-  <div class="page-actions"><a class="btn btn-outline-secondary page-return" href="/products/">返回商品管理</a></div>
+  <div class="page-actions">
+    {% if view_only %}<a class="btn btn-primary page-return" href="/products/{{ product.id }}/edit">编辑此商品</a>{% endif %}
+    <a class="btn btn-outline-secondary page-return" href="/products/">返回商品管理</a>
+  </div>
 </header>
 {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
 {% if notice %}<div class="alert alert-success">{{ notice }}</div>{% endif %}
@@ -27,13 +42,36 @@
       <div class="card-body">
         <div class="card-head">
           <h3>基本信息</h3>
-          <span class="card-cap">{% if missing_keys %}带 ⚠ 的是待补全字段{% else %}商品身份 = 单一名称{% endif %}</span>
+          <span class="card-cap">{% if view_only %}只读：要改档案请点右上「编辑此商品」{% elif missing_keys %}带 ⚠ 的是待补全字段{% else %}商品身份 = 单一名称{% endif %}</span>
         </div>
+        {% if view_only %}
+        {# 只读展示：没有 input，就没有可提交的东西；也就没有「手滑改名」的机会。 #}
+        <dl class="readonly-grid">
+          {# 名称可能很长，独占一整行（.readonly-grid 是 auto-fit 网格，这里手动跨列）。 #}
+          <div style="grid-column:1/-1">
+            <dt>商品名称</dt>
+            <dd title="{{ product.name }}">{{ product.name }}</dd>
+          </div>
+          <div>
+            <dt>品牌{% if 'brand' in missing_keys %}（待补全）{% endif %}</dt>
+            <dd title="{{ product.brand or '' }}">{{ product.brand or '未填' }}</dd>
+          </div>
+          <div>
+            <dt>单位</dt>
+            <dd>{{ product.unit }}</dd>
+          </div>
+          <div>
+            <dt>建档时间</dt>
+            <dd>{{ (product.created_at or '')[:16] }}</dd>
+          </div>
+        </dl>
+        {% else %}
         <form method="post">
           <div class="field-grid">
             <div class="field-full">
               <label class="form-label" for="productName">商品名称</label>
-              <input class="form-control" id="productName" name="name" value="{{product.name}}" required>
+              <input class="form-control" id="productName" name="name" value="{{product.name}}" required
+                     maxlength="{{ name_max_length|default(80) }}">
             </div>
             <div{% if 'brand' in missing_keys %} class="field-warn"{% endif %}>
               <label class="form-label" for="productBrand">品牌{% if 'brand' in missing_keys %}<span class="field-flag">⚠ 待补</span>{% endif %}</label>
@@ -49,6 +87,7 @@
             <button class="btn btn-primary">保存</button>
           </div>
         </form>
+        {% endif %}
       </div>
     </section>
 
@@ -86,16 +125,23 @@
   <div class="detail-col">
     <section class="card">
       <div class="card-body">
-        <div class="card-head"><h3>商品图片</h3><span class="card-cap">仅 JPEG/PNG，≤5MB</span></div>
+        <div class="card-head"><h3>商品图片</h3><span class="card-cap">{% if view_only %}只读{% else %}仅 JPEG/PNG，≤5MB{% endif %}</span></div>
         <div class="img-stack">
           <div class="img-thumb">{% if product.image_path %}<img src="/products/{{product.id}}/image" alt="{{product.name}}">{% else %}无图片{% endif %}</div>
-          <button type="button" class="btn btn-outline-secondary" data-upload-open="productImageModal">上传/替换图片</button>
+          {% if not view_only %}<button type="button" class="btn btn-outline-secondary" data-upload-open="productImageModal">上传/替换图片</button>{% endif %}
         </div>
-        <p data-ui-hint class="field-hint">系统会重新编码并保存到数据目录。</p>
+        {% if not view_only %}<p data-ui-hint class="field-hint">系统会重新编码并保存到数据目录。</p>{% endif %}
       </div>
     </section>
   </div>
 </div>
+{% if view_only %}
+{# 只读页收尾：唯一出口是回编辑页，而不是把「保存」留在那里给人手滑。 #}
+<div class="card-foot">
+  <span data-ui-hint class="text-muted small">这是在「商品详情」只读视图里；名称、品牌、单位与图片都不会被这里改动。</span>
+  <a class="btn btn-primary" href="/products/{{ product.id }}/edit">编辑此商品</a>
+</div>
+{% else %}
 {% call upload_modal('productImageModal', '上传商品图片', '上传/替换图片', 'productImageForm') %}
   <form id="productImageForm" method="post" action="/products/{{product.id}}/image" enctype="multipart/form-data" class="m-0 d-flex flex-column gap-2">
     <div>
@@ -105,4 +151,5 @@
     <p class="erp-modal-hint mb-0">仅 JPEG/PNG，≤5MB；系统会重新编码并保存到数据目录。</p>
   </form>
 {% endcall %}
+{% endif %}
 {% endblock %}

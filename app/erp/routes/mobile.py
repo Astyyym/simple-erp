@@ -49,6 +49,23 @@ mobile_bp = Blueprint("mobile", __name__, url_prefix="/m")
 
 PAIR_FORM_FIELD = "code"
 
+# 首屏「应收合计」扫的客户上限：与 `readonly_queries.list_customers()` 的默认上限一致。
+# 上千家客户时首屏这个数字会偏小（列表本身也截断了并显示提示），不做分页求和 ——
+# 手机端首屏只允许一次批量查询，宁可保守也不为一个数字多开连接。
+RECEIVABLE_SCAN_LIMIT = 1000
+
+# 配对失败的两句话必须能分开（`.alma/ux-review` C12）：原来「从没生成过码」和
+# 「码真的过期了」返回同一句「配对码已过期」，用户不知道自己错在哪。
+# 判定「有没有生成过码」要读设备登记文件，所以这条判断只能在路由层做
+# （`services/mobile_pairing.verify_pair_code()` 只认整体 hash，不区分这两种情况）。
+PAIR_NO_CODE_NOTICE = "电脑上还没有生成配对码：打开电脑端『设置 → 手机访问 → 生成配对码』"
+PAIR_EXPIRED_NOTICE = "这个码已过期（有效期 2 分钟），请在电脑上重新生成"
+# 码本身输错时 `verify_pair_code()` 返回「配对码不正确，还可以再试 N 次。」——
+# 只有这一种失败值得保留前 5 位让用户改一个数字（C13）；锁定/过期/位数不对都重填。
+PAIR_WRONG_CODE_PREFIX = "配对码不正确"
+# 6 位码的长度只在服务层定义一份，路由层切「前 5 位」时引用它。
+PAIR_CODE_LENGTH = mobile_pairing.PAIR_CODE_LENGTH
+
 
 def _plain(body: str, status: int, *, title: str = "") -> "object":
     """最小响应：只用 media type，不渲染任何模板（拒非 GET 时用它）。"""
@@ -68,6 +85,36 @@ def _safe_next(value: str | None) -> str:
     if parsed.scheme or parsed.netloc:
         return url_for("mobile.today")
     return candidate
+
+
+def _safe_back(value: str | None, fallback: str) -> str:
+    """详情页「返回」的落点：只接受手机端站内相对路径（`/m/...`），否则退回 `fallback`。
+
+    为什么要这个参数（`.alma/ux-review` C8）：详情页的返回原来写死 `/m/orders`
+    与 `/m/customers`，从「某客户的全部单据」点进一张单再返回，客户筛选就丢了。
+    列表页把自己的 `request.full_path` 交给详情页带回去，返回时筛选条件还在。
+    白名单只放 `/m/` 前缀：手机端没有第二个蓝图，任何站外 URL 一律丢掉。
+    """
+    candidate = (value or "").strip()
+    if candidate != "/m" and not candidate.startswith("/m/"):
+        return fallback
+    parsed = urlparse(candidate)
+    if parsed.scheme or parsed.netloc:
+        return fallback
+    return candidate
+
+
+def _receivable_summary() -> dict:
+    """首屏「应收合计 + 欠款家数」：正数余额求和（负数余额 = 我欠对方，不计入应收）。
+
+    口径与桌面端两处完全一致，不新造算式：
+    - `routes/accounts.py:81` 页头应收合计 = `sum(v for v in balances.values() if v > 0)`；
+    - 余额本身来自 `readonly_queries.list_customers()` → `customer_balances()` 的批量 SQL，
+      与 `accounting.customer_balance_map()` 同一套加减法（`tests/test_mobile_queries.py` 对拍）。
+    """
+    customers = readonly_queries.list_customers(limit=RECEIVABLE_SCAN_LIMIT)["customers"]
+    owed = [item["balance_cents"] for item in customers if item["balance_cents"] > 0]
+    return {"total_cents": sum(owed), "debtor_count": len(owed)}
 
 
 @mobile_bp.before_request
@@ -100,6 +147,7 @@ def today():
         "mobile/today.html",
         nav_key="today",
         overview=overview,
+        receivable=_receivable_summary(),
         today_iso=today_iso,
         date_label=month_day_label(today_iso),
         weekday=weekday_label(today_iso),
@@ -153,6 +201,8 @@ def customer_detail(customer_id: int):
         nav_key="customers",
         detail=detail,
         price_list=price_list,
+        # 返回落点带上来源（客户列表的搜索/排序、商品详情页的筛选），见 `_safe_back`。
+        back_url=_safe_back(request.args.get("back"), url_for("mobile.customers")),
     )
 
 
@@ -230,6 +280,9 @@ def order_detail(order_type: str, document_id: int):
         "mobile/orders/detail.html",
         nav_key="orders",
         document=document,
+        # 返回落点由来源页给（单据列表带客户/日期/类型筛选，今日首屏回今日），
+        # 没给或给了站外地址才退回单据列表。见 `_safe_back`（`.alma/ux-review` C8）。
+        back_url=_safe_back(request.args.get("back"), url_for("mobile.orders")),
     )
 
 
@@ -341,6 +394,8 @@ def pair():
             error="",
             next_path=_safe_next(request.args.get("next")),
             lock_seconds=mobile_pairing.lock_remaining_seconds(),
+            # 首次进页面没有要保留的位；只有提交失败才预填前 5 位（C13）。
+            prefill="",
         )
     )
     if new_uid:
@@ -358,20 +413,30 @@ def pair():
 @mobile_bp.post("/pair")
 def pair_submit():
     next_path = _safe_next(request.form.get("next"))
-    code = request.form.get(PAIR_FORM_FIELD, "")
+    code = _submitted_pair_code(request.form)
     label = (request.form.get("label") or "").strip()
     # uid 优先取表单（测试/手工提交可直接给），否则取配对页种下的 cookie。
     uid = mobile_pairing.normalize_device_uid(
         request.form.get("device_uid") or request.cookies.get(mobile_pairing.UID_COOKIE_NAME)
     )
-    cookie_value, error = mobile_pairing.verify_pair_code(
-        code,
-        label=label or _device_label_from_agent(request.headers.get("User-Agent", "")),
-        ip=request.remote_addr or "",
-        # 这个蓝图只服务浏览器页面，所以固定报 browser。
-        platform=mobile_pairing.PLATFORM_BROWSER,
-        uid=uid,
-    )
+    # 先分「根本没生成过码」与「码过期了」：`verify_pair_code()` 对这两种情况返回
+    # 同一句「配对码已过期」，而首次配对的人手里压根没有码 —— 那句话等于没说
+    # （`.alma/ux-review` C12）。锁定时不抢答，让服务层给出准确的剩余分钟数。
+    if not _pair_code_on_file() and mobile_pairing.lock_remaining_seconds() == 0:
+        cookie_value, error = "", PAIR_NO_CODE_NOTICE
+    else:
+        cookie_value, error = mobile_pairing.verify_pair_code(
+            code,
+            label=label or _device_label_from_agent(request.headers.get("User-Agent", "")),
+            ip=request.remote_addr or "",
+            # 这个蓝图只服务浏览器页面，所以固定报 browser。
+            platform=mobile_pairing.PLATFORM_BROWSER,
+            uid=uid,
+        )
+        if error and "过期" in error:
+            # 服务层只说「已过期」，不告诉用户有效期多长；这里补上（同一句话在两处
+            # 分散维护是刻意的：服务层还被桌面设置页与原生接口复用，不改它的文案）。
+            error = PAIR_EXPIRED_NOTICE
     if error:
         return (
             render_template(
@@ -380,6 +445,9 @@ def pair_submit():
                 error=error,
                 next_path=next_path,
                 lock_seconds=mobile_pairing.lock_remaining_seconds(),
+                # 只输错一位时保留前 5 位、聚焦最后一格（C13）：整页清空逼用户重打 6 位，
+                # 而输错 5 次就锁 5 分钟，手抖的成本太高。
+                prefill=code[: PAIR_CODE_LENGTH - 1] if error.startswith(PAIR_WRONG_CODE_PREFIX) else "",
             ),
             400,
         )
@@ -403,6 +471,32 @@ def pair_submit():
             path="/",
         )
     return response
+
+
+def _pair_code_on_file() -> bool:
+    """电脑端是否**生成过**配对码（磁盘上有 hash 就算，不管有没有过期）。
+
+    只读一次设备登记文件，不写、不消耗次数 —— 这一步只是为了选对失败文案，
+    真正的判定仍然在 `verify_pair_code()` 里（它才是唯一写者）。
+    """
+    return bool((mobile_pairing.load_store().get("code") or {}).get("hash"))
+
+
+def _submitted_pair_code(form) -> str:
+    """从表单里取出 6 位数字。
+
+    两条路都要走：页面有 JS 时由 `mobile.js` 把 6 个格收集进隐藏字段 `code`；
+    JS 挂了（配对页是唯一兜底入口，必须无脚本可用）时隐藏字段永远是空的，
+    真正的表单数据是 `digit0..digit5` 六格 —— 只读 `code` 会让无 JS 用户
+    填满 6 格仍被回一句「请输入电脑上显示的 6 位数字。」
+    """
+    code = "".join(ch for ch in str(form.get(PAIR_FORM_FIELD) or "") if ch.isdigit())
+    if len(code) == PAIR_CODE_LENGTH:
+        return code
+    digits = "".join(
+        str(form.get(f"digit{index}") or "") for index in range(PAIR_CODE_LENGTH)
+    )
+    return "".join(ch for ch in digits if ch.isdigit())
 
 
 def _device_label_from_agent(user_agent: str) -> str:

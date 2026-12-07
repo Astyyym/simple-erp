@@ -6,7 +6,7 @@ from datetime import date
 from uuid import uuid4
 
 from erp.db import get_db
-from erp.services.accounting import create_product, update_product_record
+from erp.services.accounting import PRODUCT_NAME_MAX_LENGTH, create_product, update_product_record
 from erp.utils.errors import error_response, not_found
 from erp.utils.pinyin import name_match_clause, name_match_params, normalize_name_for_store, pinyin_fields as build_pinyin_fields
 from erp.utils.exporting import (
@@ -160,11 +160,12 @@ def import_products():
             suggestions=suggestions,
             truncated=truncated,
             cents_to_yuan=cents_to_yuan,
-        micro_to_yuan=micro_to_yuan,
+            micro_to_yuan=micro_to_yuan,
             q="",
             quality="",
             sort="",
             todo_count=todo_count,
+            name_max_length=PRODUCT_NAME_MAX_LENGTH,
             import_error=message,
             **_backup_hint(),
         ), 400
@@ -275,6 +276,7 @@ def import_products_confirm():
         quality="",
         sort="",
         todo_count=todo_count,
+        name_max_length=PRODUCT_NAME_MAX_LENGTH,
         import_result=result,
         **_backup_hint(),
     )
@@ -308,6 +310,7 @@ def list_products():
         sort=sort,
         order=order,
         todo_count=todo_count,
+        name_max_length=PRODUCT_NAME_MAX_LENGTH,
         **_backup_hint(),
     )
 
@@ -324,6 +327,12 @@ def product_suggestions():
 
 @products_bp.post("/create")
 def create_product_view():
+    """新增商品：失败时把已填的名称/品牌/单位一起填回表单（B-B4：以前会清空，得重打一遍）。"""
+    form = {
+        "name": request.form.get("name", ""),
+        "brand": request.form.get("brand", ""),
+        "unit": request.form.get("unit", ""),
+    }
     try:
         initials, full = build_pinyin_fields(request.form["name"])
         create_product(request.form["name"], request.form["unit"], (request.form.get("pinyin_initials", "") or initials), pinyin_full=(request.form.get("pinyin_full", "") or full), brand=request.form.get("brand", ""))
@@ -331,15 +340,36 @@ def create_product_view():
         message = str(exc) if isinstance(exc, ValueError) and str(exc) else "新增商品失败，请检查填写内容"
         with get_db() as conn:
             products, suggestions, truncated, todo_count = _product_list_context(conn)
-        return render_template("products/list.html", products=products, suggestions=suggestions, truncated=truncated, cents_to_yuan=cents_to_yuan, micro_to_yuan=micro_to_yuan, q="", quality="", sort="", todo_count=todo_count, import_error=message, create_open=True, **_backup_hint()), 400
+        return render_template(
+            "products/list.html",
+            products=products,
+            suggestions=suggestions,
+            truncated=truncated,
+            cents_to_yuan=cents_to_yuan,
+            micro_to_yuan=micro_to_yuan,
+            q="",
+            quality="",
+            sort="",
+            todo_count=todo_count,
+            name_max_length=PRODUCT_NAME_MAX_LENGTH,
+            import_error=message,
+            create_open=True,
+            create_form=form,
+            **_backup_hint(),
+        ), 400
     return redirect(url_for("products.list_products"))
+
 
 @products_bp.get("/<int:product_id>/edit")
 def edit_product(product_id: int):
-    return _render_product_edit(product_id)
+    # B-B8：列表「查看」只想偷看专属价，却被扔进「编辑商品」表单里（同页有名称/品牌/单位
+    # 输入、图片上传、保存按钮）。`?readonly=1` 渲染同一份数据的只读版：标题「商品详情」、
+    # 不给任何可提交控件，底部只留一个「编辑此商品」跳回编辑页。
+    return _render_product_edit(product_id, view_only=request.args.get("readonly") == "1")
 
 
-def _render_product_edit(product_id: int, *, error: str = "", notice: str = "", status_code: int = 200):
+def _render_product_edit(product_id: int, *, error: str = "", notice: str = "", status_code: int = 200,
+                         view_only: bool = False):
     with get_db() as conn:
         product = conn.execute("SELECT * FROM products WHERE id=? AND deleted_at IS NULL", (product_id,)).fetchone()
         # 客户专属价（2026-10-15）：售价唯一来源 = 开单学习出的客户专属价，所以编辑页要能一眼看到
@@ -365,6 +395,8 @@ def _render_product_edit(product_id: int, *, error: str = "", notice: str = "", 
         customer_prices=customer_prices,
         error=error,
         notice=notice,
+        view_only=view_only,
+        name_max_length=PRODUCT_NAME_MAX_LENGTH,
     ), status_code
 
 

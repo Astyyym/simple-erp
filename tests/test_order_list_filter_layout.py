@@ -18,13 +18,16 @@ def test_order_filter_uses_one_stable_action_area_in_every_date_mode(mode):
     assert 'data-mode="year"' in fields and 'data-mode="month"' in fields and 'data-mode="range"' in fields
     # 2026-11-09 用户要求：动作条与数据分析页对齐（查询 / 重置），并撤掉「新建订单」与
     # 四个「导出 *Excel」按钮，动作条只剩「查询 · 重置 · 删除选中 · 导出汇总表」。
-    expected = ["查询", "重置", "导出汇总表"]
+    # 2026-12-07（A-开单主线 X3）用户又点名要**一个**「导出 Excel」入口，指向销售单明细导出
+    # （/orders/export/sales.xlsx），并按当前客户/日期筛选带 query；四个按钮不再同时挂。
+    expected = ["查询", "重置", "导出汇总表", "导出 Excel"]
     assert all(label in actions for label in expected)
     assert "清除筛选条件" not in actions
     assert "新建订单" not in actions
-    assert "/orders/export/sales.xlsx" not in actions
     assert 'id="exportSummaryBtn"' in actions
     assert 'id="exportSummaryBtn"' not in fields
+    assert 'id="exportSalesExcelBtn"' in actions
+    assert actions.count("/orders/export/") == 1, "导出 Excel 入口只留一个（不要退回四个按钮）"
     assert 'filter-actions-extra' in actions
     assert 'gap:' in html
 
@@ -35,9 +38,10 @@ def test_filter_date_mode_switch_only_changes_fields_and_keeps_export_contract()
     assert "panel.hidden = !active" in html
     assert "el.disabled = !active" in html
     assert "summaryParams.delete('order_type')" in html
-    # 四个 *Excel 按钮 2026-11-09 撤掉后，页面 JS 不再拼这些 href（后端接口本身保留，
-    # 由 tests/test_excel_export.py 直接打端点验证）。
-    assert "/orders/export/sales.xlsx" not in html
+    # 2026-12-07（X3）：单个「导出 Excel」入口回来了，它的 href 由页面 JS 按当前筛选同步；
+    # 导出路由只认 customer + 日期参数，所以 order_type / status / page 必须被删掉。
+    assert "['order_type', 'status', 'page', 'desktop_preview', 'return_to'].forEach" in html
+    assert "exportExcelBtn.href = '/orders/export/sales.xlsx'" in html
 
 
 def test_date_mode_choices_are_separate_buttons_with_spacing():

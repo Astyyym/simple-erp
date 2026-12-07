@@ -9,6 +9,8 @@
 </div>
 {% endif %}
 {% if import_error %}<div class="alert alert-danger">{{ import_error }}</div>{% endif %}
+{# 新增失败（空名 / 超长 / 期初不是数字）：就地一行说清原因，并把用户填的内容留在框里。 #}
+{% if create_error %}<div class="alert alert-danger" role="alert">{{ create_error }}</div>{% endif %}
 {% if import_result %}
 <div class="alert alert-info">
   <strong>导入完成：</strong>新增：{{ import_result.added }}，跳过：{{ import_result.skipped }}，错误：{{ import_result.error_count }}
@@ -28,12 +30,17 @@
     <!-- 2026-10-14 第二轮（用户要求）：新增放在「批量导入」右侧，两页同构。 -->
     <details class="list-create-panel" {% if create_open %}open{% endif %}>
       <summary class="list-create-toggle">新增客户</summary>
+      {# 失败后重开时把已填内容填回去（D-P2：以前失败就清空，得重打一遍）。
+         `name_length_max` 与服务端 `accounting.CUSTOMER_NAME_MAX_LENGTH` 同一个值，
+         由路由传入；前端先拦一道，别让人白填 200 字再被拒。 #}
+      {% set _create = create_form or {} %}
       <form class="list-create" method="post" action="/customers/create">
         <div class="list-create-fields">
-          <input class="form-control" name="name" placeholder="客户名称" required>
-          <input class="form-control" name="phone" placeholder="电话">
-          <input class="form-control" name="address" placeholder="地址">
-          <input class="form-control" name="opening_balance" placeholder="期初余额(元)" value="0">
+          <input class="form-control" name="name" placeholder="客户名称" required
+                 maxlength="{{ name_max_length|default(60) }}" value="{{ _create.get('name', '') }}">
+          <input class="form-control" name="phone" placeholder="电话" value="{{ _create.get('phone', '') }}">
+          <input class="form-control" name="address" placeholder="地址" value="{{ _create.get('address', '') }}">
+          <input class="form-control" name="opening_balance" placeholder="期初余额(元)" value="{{ _create.get('opening_balance', '0') }}">
         </div>
         <button class="btn btn-primary">确认新增</button>
       </form>
@@ -91,6 +98,10 @@
   </div>
 </div>
 <p data-ui-hint class="list-legend">「待补全」= 开单或批量导入时建的客户档案，电话与地址都为空（导入可留空），补齐后自动移出本筛选；「按拼音排序」按名称拼音排、「欠款」按当前欠款从多到少排，两者都能用箭头切换正倒序，可与筛选、搜索叠加。</p>
+{# A5/B3：删除结果的可见回执。常驻一个空的 status 区域（`role="status"` 即 aria-live），
+   JS 只负责填字与显示 —— 这样「删除成功」不依赖一个临时 new 出来的节点，
+   读 DOM 的验收与屏幕阅读器都能稳定拿到它。 #}
+<div id="customerDeleteReceipt" class="alert py-2 mb-2" role="status" hidden></div>
 <section id="customersResults" data-refresh-fragment>
 {% if truncated %}<div class="alert alert-warning py-2 mb-2" role="status"><strong>列表已截断</strong>（仅显示前 200 条）。迁移后客户可能很多，请用上方搜索缩小范围，**不要据此认为数据丢失**。</div>{% endif %}
 <form id="bulkCustomersForm" method="post" action="/customers/bulk_delete"></form>
@@ -109,13 +120,73 @@
   {% for c in customers %}
   <tr>
     <td class="selection-cell"><input form="bulkCustomersForm" type="checkbox" name="ids" value="{{c.id}}"></td><td title="{{c.name}}">{{c.name}}{% if customer_needs_completion(c) %}<span class="badge text-bg-warning ms-1" title="缺联系方式：请补全电话或地址，便于后续对账联系">待补全</span>{% endif %}</td><td title="{{c.phone}}">{{c.phone}}</td><td title="{{c.address}}">{{c.address}}</td><td><span class="customer-balance {{ 'is-owed' if c.balance_cents > 0 else ('is-overpaid' if c.balance_cents < 0 else '') }}" title="{{ '客户欠我 ' if c.balance_cents > 0 else ('我欠客户 ' if c.balance_cents < 0 else '已结清') }}">¥{{cents_to_yuan(c.balance_cents)}}</span></td><td>{{ origin_label(c.origin) }}</td>
-    <td class="action-cell"><div class="action-wrap"><a class="ract" href="/customers/{{c.id}}/edit" title="编辑客户">编辑</a><form class="ajax-delete-form" method="post" action="/customers/{{c.id}}/delete"><button class="ract del" type="submit" title="删除客户">删除</button></form></div></td>
+    {# A5/B3：删除前必须说清「删掉的是多少钱、多少张单」——文案由服务端拼好放进 data 属性，
+       页面脚本只负责弹出来，不给前端另算一套数字的机会（单据数见 routes/customers.py
+       `_customer_document_count_map`）。 #}
+    <td class="action-cell"><div class="action-wrap"><a class="ract" href="/customers/{{c.id}}/edit" title="编辑客户">编辑</a><form class="ajax-delete-form" method="post" action="/customers/{{c.id}}/delete" data-delete-confirm="{{c.name}} 还有 {{c.document_count}} 张单据、当前余额 ¥{{cents_to_yuan(c.balance_cents)}}。删除后账款页将看不到；可在回收站恢复。确定删除？" data-delete-name="{{c.name}}"><button class="ract del" type="submit" title="删除客户">删除</button></form></div></td>
+  </tr>
+  {% else %}
+  {# D-E4：空表体此前 0 行 0 文案，看起来像页面坏了。给一行说清「下一步点哪里」。
+     搜索无结果时换一句实话，别让人以为客户丢了。 #}
+  <tr class="empty-row">
+    <td colspan="7">
+      {% if q %}没有匹配「{{ q }}」的客户 —— 换个字试试，或点「清除信息」看全部。{% else %}还没有客户 · 点右上「＋ 新建客户」，或用 Excel 批量导入（模板已备好）{% endif %}
+    </td>
   </tr>
   {% endfor %}
   </tbody>
 </table>
 </section>
+<style>
+  /* D-E4 占位行：低压灰字、单行居中，不像报错也不像数据行。 */
+  .stable-table .empty-row td{padding:18px 12px;color:var(--erp-muted);text-align:center}
+</style>
 <script src="{{ url_for('static', filename='order-entry-common.js') }}?v=5"></script>
+<script>
+// A5/B3：客户行内删除——先确认（文案带余额与单据数），删完给一行可见回执。
+// 为什么自己接管而不是让 base.html 的 `postAndRemoveRow()` 删：那个实现既没有确认、
+// 也没有结果反馈（实测 window.confirm 从未被调用、行直接消失）。这里用**捕获阶段**
+// 监听、命中客户行就拦下（stopPropagation），全局处理器因此不会重复发一次请求。
+(function () {
+  // 回执区域在模板里常驻（`#customerDeleteReceipt[role=status]`），这里只填字与显隐。
+  function showReceipt(text, isError) {
+    const box = document.getElementById('customerDeleteReceipt');
+    if (!box) return;
+    box.className = 'alert ' + (isError ? 'alert-danger' : 'alert-success') + ' py-2 mb-2';
+    box.setAttribute('role', isError ? 'alert' : 'status');
+    box.textContent = text;
+    box.hidden = false;
+  }
+  document.addEventListener('submit', async function (event) {
+    const form = event.target.closest ? event.target.closest('form.ajax-delete-form[data-delete-confirm]') : null;
+    if (!form) return;
+    // 拦下全局那条「直接删」的路径：确认与回执都在这里。
+    event.preventDefault();
+    event.stopPropagation();
+    if (!window.confirm(form.dataset.deleteConfirm || '确定删除这个客户吗？')) return;
+    const row = form.closest('tr');
+    const name = form.dataset.deleteName || '客户';
+    if (row) row.classList.add('deleting');
+    let response;
+    try {
+      response = await fetch(form.action, {method: 'POST', body: new FormData(form), headers: {'X-Requested-With': 'fetch'}});
+    } catch (_) {
+      if (row) row.classList.remove('deleting');
+      showReceipt('删除「' + name + '」时连接中断，请刷新页面确认它还在不在。', true);
+      return;
+    }
+    if (!response.ok) {
+      if (row) row.classList.remove('deleting');
+      let reason = '';
+      try { const data = await response.json(); reason = (data && data.error) ? String(data.error) : ''; } catch (_) { reason = ''; }
+      showReceipt('没有删除「' + name + '」：' + (reason || ('服务器返回 HTTP ' + response.status)), true);
+      return;
+    }
+    if (row) row.remove();
+    showReceipt('已删除客户「' + name + '」。账款页不再显示它，历史单据仍在；需要时可以到回收站恢复。', false);
+  }, true);
+})();
+</script>
 <script>
 // Phase 3 S6：原生 datalist 在 WebView2 不渲染弹层 → 搜索框改自有 popover 联想（共享实现）。
 (function () {

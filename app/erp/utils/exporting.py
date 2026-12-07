@@ -82,12 +82,30 @@ def workbook_download(
 
 
 def customer_export_headers() -> list[str]:
-    return ["客户名称", "电话", "地址", "期初余额（元）", "备注", "创建时间", "更新时间"]
+    # 2026-12-07（C5）：导出客户表拿去催款时，纸上只有「期初」没有「当前欠款」，
+    # 照着收钱会收错数（实测万象购物中心期初 896.00、账款页余额 325.42）。
+    # 新列紧跟「备注」，排在时间戳之前 —— 前面 5 列位置不动，读表的人不用重新找列。
+    return ["客户名称", "电话", "地址", "期初余额（元）", "备注", "当前欠款（元）", "创建时间", "更新时间"]
 
 
-def customer_export_rows(customers: Iterable) -> list[list[object]]:
+def customer_export_rows(customers: Iterable, balances: dict[int, int] | None = None) -> list[list[object]]:
+    """客户导出行。`当前欠款（元）` 与账款页同口径：正数 = 客户欠我。
+
+    余额来源优先级：调用方显式传入的 `balances`（id → 分）> 行里自带的
+    `balance_cents`（客户列表页已按 `customer_balance_map()` 算好）> 期初兜底。
+    三条路都是**同一套加减法**，不在这里另写口径；兜底只为防「上游没给余额」时
+    整列崩掉（导出页的调用方总会给）。
+    """
     rows: list[list[object]] = []
     for customer in customers:
+        keys = customer.keys() if hasattr(customer, "keys") else customer
+        customer_id = int(customer["id"]) if "id" in keys else None
+        if balances is not None and customer_id in balances:
+            balance_cents = int(balances[customer_id] or 0)
+        elif "balance_cents" in keys:
+            balance_cents = int(customer["balance_cents"] or 0)
+        else:
+            balance_cents = int(customer["opening_balance_cents"] or 0)
         rows.append(
             [
                 customer["name"] or "",
@@ -95,6 +113,7 @@ def customer_export_rows(customers: Iterable) -> list[list[object]]:
                 customer["address"] or "",
                 cents_to_yuan(int(customer["opening_balance_cents"] or 0)),
                 customer["notes"] or "",
+                cents_to_yuan(balance_cents),
                 customer["created_at"] or "",
                 customer["updated_at"] or "",
             ]

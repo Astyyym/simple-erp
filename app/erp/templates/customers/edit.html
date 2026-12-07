@@ -11,6 +11,9 @@
     · 表单只有一条，所以「保存」放在最后一张卡片的底部（表单末尾），不搬到页头。
 #}
 {% set needs_completion = customer_needs_completion(customer) %}
+{# 保存失败（名称空 / 超长 / 撞名）时把用户刚填的内容原样填回框里，别让人重打一遍。
+   `form` 只在服务端校验失败时传进来（见 routes/customers.py `_render_customer_edit`）。 #}
+{% set f = form or {} %}
 <header class="page-header">
   <h2>编辑客户</h2>
   {% if needs_completion %}
@@ -18,6 +21,7 @@
   {% endif %}
   <div class="page-actions"><a class="btn btn-secondary page-return" href="/customers/">返回</a></div>
 </header>
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
 <form method="post">
   <div class="detail-stack">
     <section class="card">
@@ -29,15 +33,16 @@
         <div class="field-grid">
           <div class="field-full">
             <label class="form-label" for="customerName">客户名称</label>
-            <input class="form-control" id="customerName" name="name" value="{{customer.name}}" required>
+            {# D-E1：上限与 `accounting.CUSTOMER_NAME_MAX_LENGTH` 同一个值（路由传入）。 #}
+            <input class="form-control" id="customerName" name="name" value="{{ f.get('name', customer.name) }}" required maxlength="{{ name_max_length|default(60) }}">
           </div>
           <div{% if needs_completion %} class="field-warn"{% endif %}>
             <label class="form-label" for="customerPhone">电话{% if needs_completion %}<span class="field-flag">⚠ 待补</span>{% endif %}</label>
-            <input class="form-control" id="customerPhone" name="phone" value="{{customer.phone}}">
+            <input class="form-control" id="customerPhone" name="phone" value="{{ f.get('phone', customer.phone) }}">
           </div>
           <div{% if needs_completion %} class="field-warn"{% endif %}>
             <label class="form-label" for="customerAddress">地址{% if needs_completion %}<span class="field-flag">⚠ 待补</span>{% endif %}</label>
-            <input class="form-control" id="customerAddress" name="address" value="{{customer.address}}">
+            <input class="form-control" id="customerAddress" name="address" value="{{ f.get('address', customer.address) }}">
           </div>
         </div>
       </div>
@@ -49,7 +54,7 @@
         <div class="field-grid">
           <div>
             <label class="form-label" for="customerOpening">期初余额(元)</label>
-            <input class="form-control" id="customerOpening" name="opening_balance" value="{{cents_to_yuan(customer.opening_balance_cents)}}">
+            <input class="form-control" id="customerOpening" name="opening_balance" value="{{ f.get('opening_balance', cents_to_yuan(customer.opening_balance_cents)) }}">
             <p data-ui-hint class="field-hint">迁移时把旧软件的未结欠款落在这里；之后的变动由单据与收款产生。</p>
           </div>
         </div>

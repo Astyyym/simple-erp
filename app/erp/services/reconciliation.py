@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -178,11 +178,39 @@ def create_reconciliation_snapshot(customer_id: int, start_date: str = "", end_d
         documents = _documents(conn, int(customer_id), start_date, end_date, order_type_filter, scope_version)
         keys = [doc["key"] for doc in documents]
         fingerprint = _v2_hash(documents) if scope_version == 2 else _fingerprint(_scope_rows(conn, int(customer_id), start_date, end_date, order_type_filter))
+        # C2（2026-12-07）：同 customer + 区间 + 类型范围 反复查询不再堆快照行。
+        # 复用「最近一条」同条件快照需要同时满足两件事：
+        #   1. `scope_json` 归一化后相等（解析成列表再比，不依赖 JSON 里的空格/顺序写法）；
+        #   2. `scope_hash` 与本次现算的指纹相等 —— 只比 key 列表不够：单据金额/版本/备注
+        #      变了但单据集合没变时，复用旧快照会让「打印」立刻报「查询结果已变化」，
+        #      而用户什么都没改。指纹不同 = 条件实际变了，必须新建。
+        # 复用即代表用户重新查询：选择集合按页面既有说法（「查询后将重置为全结果选择」）
+        # 归位成全选，旧快照里取消过的勾选不带到这次查询。
+        reusable = conn.execute(
+            """SELECT id, scope_json, selected_json, scope_hash FROM reconciliation_snapshots
+               WHERE customer_id=? AND start_date=? AND end_date=? AND order_type_filter=? AND scope_version=?
+               ORDER BY id DESC LIMIT 1""",
+            (int(customer_id), start_date, end_date, order_type_filter, scope_version),
+        ).fetchone()
+        if reusable is not None and _scope_bytes(reusable["scope_json"]) == keys and reusable["scope_hash"] == fingerprint:
+            if _scope_bytes(reusable["selected_json"]) != keys:
+                conn.execute("UPDATE reconciliation_snapshots SET selected_json=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                             (json.dumps(keys), int(reusable["id"])))
+            return int(reusable["id"])
         cursor = conn.execute("""INSERT INTO reconciliation_snapshots
             (customer_id, start_date, end_date, order_type_filter, scope_json, selected_json, scope_hash, scope_version)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (int(customer_id), start_date, end_date, order_type_filter,
             json.dumps(keys), json.dumps(keys), fingerprint, scope_version))
         return int(cursor.lastrowid)
+
+
+def _scope_bytes(value) -> list:
+    """把快照里存的 scope_json/selected_json 归一化成可比较的列表（坏数据当作不相等）。"""
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError):
+        return []
+    return parsed if isinstance(parsed, list) else []
 
 
 def validate_reconciliation_snapshot(snapshot_id: int) -> str | None:
@@ -311,6 +339,17 @@ def _funds_section(customer_id: int, start_date: str, end_date: str) -> dict[str
         "end_balance_cents": int(period["end_balance_cents"]),
         "payment_cents": int(period["payments_cents"]),
         "adjustments_cents": int(period["adjustments_cents"]),
+        # 纸面「期初应收（至 YYYY-MM-DD）」要印的是**区间首日的前一天**：
+        # 起始欠款的口径正是「首日之前已生效流水」，写「至 2026-05-31」与账本一致，
+        # 写「至 2026-06-01」会把首日发生额算重（B1 的错法）。
+        "start_label_date": (date.fromisoformat(start_date) - timedelta(days=1)).isoformat() if start_date else "",
+        # 页眉「对账日期」= 打印当天，不是区间截止日。
+        "print_date": date.today().isoformat(),
+        # 全历史当前余额（= 账款页 #currentBalance）。只在「区间截止日之后还有账」
+        # 时用于纸面补一句对照：纸上的「本期末应收」是**区间那天**的欠款，
+        # 屏幕上的 #currentBalance 是今天的；两者不同必须说清，否则客户拿纸
+        # 跟屏幕一比就以为账错了。
+        "current_balance_cents": int(ledger["current_balance_cents"]),
     }
 
 

@@ -5,8 +5,9 @@
 {% block page_key %}order{% endblock %}
 
 {% block header %}
+{# back_url 由路由给（来源页 URL 或兜底的单据列表），见 `routes/mobile.py:_safe_back`。 #}
 {{ hd(document.customer_name, document.type_label ~ " · " ~ document.order_no,
-      back_url=url_for('mobile.orders')) }}
+      back_url=back_url) }}
 {% endblock %}
 
 {% block body %}

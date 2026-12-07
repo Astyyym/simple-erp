@@ -30,6 +30,32 @@ from erp.utils.pdf import (
 orders_bp = Blueprint("orders", __name__, url_prefix="/orders")
 MAX_SQLITE_INTEGER = (1 << 63) - 1
 
+
+@orders_bp.before_request
+def _reject_out_of_range_document_ids():
+    """超长单据 id 直接按「单据不存在」返回 404，不再 500（2026-12-07，X3 附带项）。
+
+    `<int:order_id>` 只要求「一串数字」，`/orders/999…9`（30 个 9）也能匹配进视图；
+    随后这个 Python 大整数被绑进 SQLite 参数时抛 `OverflowError: Python int too large
+    to convert to SQLite INTEGER` → 500（实测 `/orders/<30 位>/` 与 `/orders/<30 位>/pdf`
+    都是 500）。SQLite INTEGER 只有 64 位，超出即不可能存在于库里，
+    所以入口处直接给与「短 id 但不存在」完全一样的 404 口径。
+    """
+    for key in ("order_id", "source_order_id"):
+        value = (request.view_args or {}).get(key)
+        if isinstance(value, int) and not 1 <= value <= MAX_SQLITE_INTEGER:
+            return not_found(
+                "单据不存在，可能已被移入回收站或从未存在。",
+                back_url=url_for("orders.list_orders"),
+            )
+    return None
+# 业务硬上限（2026-12-08，评审 D-P6）：SQLite 整数上限是 9.2e18，物理上装得下
+# 一张十万亿的单子，但门店一次开单不可能有这种数量级 —— 手滑多按几个 9 就会
+# 直接进账本与应收账款。这里给的是「一次开单」的合理天花板，不是数据库限制。
+MAX_LINE_QUANTITY = Decimal("10000000")          # 单行数量 ≤ 10,000,000
+MAX_LINE_UNIT_PRICE_YUAN = Decimal("100000000")   # 单行单价 ≤ 100,000,000 元
+MAX_LINE_AMOUNT_CENTS = 100_000_000_000           # 单行金额 ≤ 1,000,000,000.00 元（1e11 分）
+
 def next_order_no(conn, order_date: str) -> str:
     """Generate MD + yyyymmdd + 4-digit daily sequence. Sale/return share the same sequence."""
     day = order_date.replace("-", "")
@@ -397,8 +423,13 @@ def list_orders():
         page = request.args.get("page", 1, type=int) or 1
         page = min(max(page, 1), total_pages)
         offset = (page - 1) * page_size
+        # 2026-12-07（A-开单主线 P4）：排序不再带 `order_type`。
+        # `'return' < 'sale'` 是字母序，不是业务优先级 —— 同一天里退货单会整体排在
+        # 销售单前面，刚开的销售单被压到第 9 行（实测 0016 在 0015/0014/0013/0012/
+        # 0005/0004/0003/0002 之后）。类型只用于**筛选**，不参与排序；
+        # 同一天内按 id 倒序 = 开单先后倒序，最新的一张永远在第一行。
         documents = conn.execute(
-            f"SELECT * FROM ({union_sql}) ORDER BY business_date DESC, order_type, id DESC LIMIT ? OFFSET ?",
+            f"SELECT * FROM ({union_sql}) ORDER BY business_date DESC, id DESC LIMIT ? OFFSET ?",
             [*union_params, page_size, offset],
         ).fetchall()
         backfilled_order_ids = set()  # v15：补录功能下线，保留空集以便模板沿用同一份上下文。
@@ -462,6 +493,17 @@ def list_orders():
     ]
     previous_page_url = page_url(page - 1) if page > 1 else None
     next_page_url = page_url(page + 1) if page < total_pages else None
+    # X3：页码窗口只有 3 个（1 2 3），到第 5 页要连点两次「下一页」。
+    # 补「首页 / 末页」一步直达 + 跳页输入（page 已存在、服务端会夹到 1..total_pages）。
+    first_page_url = page_url(1)
+    last_page_url = page_url(total_pages)
+    # 跳页表单是独立的 GET 表单（不在筛选表单里，避免嵌套 form），
+    # 所以要把当前筛选条件以 hidden input 原样带走，否则一跳页就丢筛选。
+    pagination_hidden_fields = [
+        {"name": key, "value": value}
+        for key, values in pagination_query.items()
+        for value in (values if isinstance(values, list) else [values])
+    ]
     range_start = (page - 1) * page_size + 1 if total_order_count else 0
     range_end = min(page * page_size, total_order_count)
 
@@ -482,6 +524,9 @@ def list_orders():
         pagination_pages=pagination_pages,
         previous_page_url=previous_page_url,
         next_page_url=next_page_url,
+        first_page_url=first_page_url,
+        last_page_url=last_page_url,
+        pagination_hidden_fields=pagination_hidden_fields,
         customer_q=customer_q,
         start_date=start_date if date_mode == "range" else args["start_date_raw"],
         end_date=end_date if date_mode == "range" else args["end_date_raw"],
@@ -1041,6 +1086,16 @@ def _resolve_customer_id(*, order_no: str = "") -> int:
 
 
 def _typed_rows_from_form() -> list[dict]:
+    """把开单页明细表读成行字典，**只丢掉整行空行**（没有商品名的行）。
+
+    2026-12-08（评审 A-P3 / X1）：旧实现按「有名称**且**有数量」过滤，于是
+    「填了商品、漏填数量」的行会被静默丢掉 —— 单子照存、金额少算，报错也报不出
+    「第 N 行还没填数量」（那行早就不在列表里了）。现在把有商品名的行一律交给
+    `_validate_typed_rows()` 判，漏填数量由它给出**带行号**的文案。
+
+    `row_index` 记的是这条明细在页面表格里的行序（1 起，含被跳过的空行），
+    用来让报错行号与实际行号对得上 —— 页面中间留一个空行时也不会错位。
+    """
     product_ids = request.form.getlist("product_id")
     product_names = request.form.getlist("product_name")
     units = request.form.getlist("unit")
@@ -1048,28 +1103,57 @@ def _typed_rows_from_form() -> list[dict]:
     quantities = request.form.getlist("quantity")
     if len(product_ids) < len(product_names):
         product_ids.extend([""] * (len(product_names) - len(product_ids)))
-    return [
-        {"product_id": product_id, "product_name": name, "unit": unit, "unit_price_yuan": price, "quantity": qty}
-        for product_id, name, unit, price, qty in zip(product_ids, product_names, units, unit_prices, quantities)
-        if name.strip() and qty.strip()
-    ]
+    rows = []
+    for position, (product_id, name, unit, price, qty) in enumerate(
+        zip(product_ids, product_names, units, unit_prices, quantities), start=1
+    ):
+        if not name.strip():
+            continue
+        rows.append({
+            "row_index": position,
+            "product_id": product_id,
+            "product_name": name,
+            "unit": unit,
+            "unit_price_yuan": price,
+            "quantity": qty,
+        })
+    return rows
 
 
 def _validate_typed_rows(rows: list[dict]) -> str | None:
-    """Reject malformed detail values before a new customer can be created."""
+    """Reject malformed detail values before a new customer can be created.
+
+    文案分叉（2026-12-08，评审 A-P3 / D-E3）：**没填**和**填错**必须分开说 ——
+    单价留空是因为「该客户没有这个商品的专属价」（售价唯一来源 = 客户专属价，
+    见 `api_products`），旧版对空值也回「不是有效数字」，像是用户在乱输。
+    每条都带「第 N 行」，页面据此给那一行打红标并滚到它。
+    """
     total_cents = 0
+    validated = []
     for index, row in enumerate(rows, start=1):
+        row_no = row.get("row_index") or index
+        quantity_text = str(row.get("quantity", "")).strip()
+        price_text = str(row.get("unit_price_yuan", "")).strip()
+        if not quantity_text:
+            return f"第 {row_no} 行还没填数量"
+        if not price_text:
+            return f"第 {row_no} 行还没填单价：该客户没有这个商品的专属价，请手动输入"
         try:
-            quantity = Decimal(str(row.get("quantity", "")))
-            unit_price = Decimal(str(row.get("unit_price_yuan", "")))
+            quantity = Decimal(quantity_text)
         except (InvalidOperation, TypeError, ValueError):
-            return f"第 {index} 行数量或单价不是有效数字"
-        if not quantity.is_finite() or not unit_price.is_finite():
-            return f"第 {index} 行数量或单价不是有效数字"
+            return f"第 {row_no} 行数量不是有效数字"
+        try:
+            unit_price = Decimal(price_text)
+        except (InvalidOperation, TypeError, ValueError):
+            return f"第 {row_no} 行单价不是有效数字"
+        if not quantity.is_finite():
+            return f"第 {row_no} 行数量不是有效数字"
+        if not unit_price.is_finite():
+            return f"第 {row_no} 行单价不是有效数字"
         if quantity <= 0:
-            return f"第 {index} 行数量必须大于 0"
+            return f"第 {row_no} 行数量必须大于 0"
         if unit_price < 0:
-            return f"第 {index} 行单价不能为负数"
+            return f"第 {row_no} 行单价不能为负数"
         if quantity > MAX_SQLITE_INTEGER:
             return "金额或数量超出支持范围"
         try:
@@ -1082,6 +1166,18 @@ def _validate_typed_rows(rows: list[dict]) -> str | None:
         total_cents += subtotal_cents
         if total_cents > MAX_SQLITE_INTEGER:
             return "金额或数量超出支持范围"
+        validated.append((row_no, quantity, unit_price, subtotal_cents))
+    # 业务上限（2026-12-08，评审 D-P6）：数量 99999999999 曾能存成
+    # ¥9,999,999,999,900.00 —— 手滑多按几个 9 就进了账本。
+    # 放在「能不能表示」的检查**之后**是刻意的：超出 SQLite 整数范围的输入
+    # 仍旧回「金额或数量超出支持范围」，不让上限文案盖掉真正的溢出原因。
+    for row_no, quantity, unit_price, subtotal_cents in validated:
+        if quantity > MAX_LINE_QUANTITY:
+            return f"第 {row_no} 行数量过大，最多 10,000,000"
+        if unit_price > MAX_LINE_UNIT_PRICE_YUAN:
+            return f"第 {row_no} 行单价过大，最多 100,000,000"
+        if subtotal_cents > MAX_LINE_AMOUNT_CENTS:
+            return f"第 {row_no} 行金额过大，单行最多 1,000,000,000.00 元"
     return None
 
 
@@ -1133,6 +1229,14 @@ def _create_order_view(order_type: str):
         rows = linked_rows
     else:
         rows = _typed_rows_from_form()
+        if not rows:
+            # 2026-12-08：空明细曾能存成 ¥0.00 的「正式保存」单（评审 P0-2），
+            # 前端拦截可以被绕过（脚本未加载、直接 POST），所以后端必须自己兜。
+            return error_response(
+                "单据还没有商品明细：至少填写一行商品和数量后再保存。",
+                title="订单未保存",
+                back_url=url_for("orders.new_return_order" if order_type == "return" else "orders.new_order"),
+            )
         detail_error = _validate_typed_rows(rows)
         if detail_error:
             return error_response(detail_error, title="订单未保存", back_url=url_for("orders.new_order"))

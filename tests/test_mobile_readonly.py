@@ -116,8 +116,12 @@ def test_today_page_shows_four_groups_and_two_nets(paired_client, seeded):
     html = paired_client.get("/m/").get_data(as_text=True)
     for label in ("销售单", "退货单", "拿货单", "退拿货单", "卖货净额", "进货净额"):
         assert label in html, label
-    # 禁止四类相加的总计：页面上不出现「合计」这种把收支混加的数
-    assert "合计" not in html
+    # 禁止四类相加的总计：页面上不出现「合计」这种把收支混加的数。
+    # 2026-10-25 收紧到具体词：「应收合计」是**另一个量**（客户欠款的正数余额之和，
+    # 与今日四类无关，见 `.alma/ux-review` C2），不能因为多了它就把这条守卫删掉。
+    assert "总计" not in html
+    for banned in ("今日合计", "四类合计", "净合计", "总合计"):
+        assert banned not in html, banned
 
 
 def test_order_list_filters_by_type_and_date(paired_client, seeded):

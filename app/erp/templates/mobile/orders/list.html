@@ -26,7 +26,8 @@
 {% if documents %}
 <div class="card" style="padding:0 var(--pad-card)">
   {% for document in documents %}
-  <a class="row" href="{{ url_for('mobile.order_detail', order_type=document.order_type, document_id=document.id) }}">
+  {# back= 本页 URL（客户 + 日期 + 类型筛选都在 query 里）：详情页返回时筛选还在（C8）。 #}
+  <a class="row" href="{{ url_for('mobile.order_detail', order_type=document.order_type, document_id=document.id, back=request.full_path) }}">
     <span class="grow">
       {# 2026-10-18 按用户要求：单号退到第二行，日期时间提到最前；
          右侧从「金额在上、标签在下」改成「标签在上、金额在下」。 #}

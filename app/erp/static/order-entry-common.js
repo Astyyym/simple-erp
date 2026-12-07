@@ -10,6 +10,7 @@
   function closeSuggestions(input, box) {
     if (box.hasAttribute('popover') && box.matches(':popover-open')) box.hidePopover();
     box.classList.add('d-none');
+    setSuggestionsHidden(box, true);
     input.setAttribute('aria-expanded', 'false');
     input.removeAttribute('aria-activedescendant');
     box.querySelectorAll('[role="option"]').forEach(option => option.setAttribute('aria-selected', 'false'));
@@ -31,12 +32,15 @@
       option.id = `${box.id}_option_${index}`;
       option.setAttribute('role', 'option');
       option.setAttribute('aria-selected', 'false');
+      // 候选永不进 Tab 序，见 setSuggestionsHidden 的注释（aria-activedescendant 模型）。
+      option.setAttribute('tabindex', '-1');
       option.appendChild(render(item));
       option.addEventListener('mousedown', event => event.preventDefault());
       option.addEventListener('click', () => { onPick(item); closeSuggestions(input, box); });
       box.appendChild(option);
     });
     box.classList.remove('d-none');
+    setSuggestionsHidden(box, false);
     if (typeof box.showPopover === 'function') {
       box.setAttribute('popover', 'manual');
       const anchor = input.getBoundingClientRect();
@@ -52,6 +56,28 @@
     }
     input.setAttribute('aria-expanded', 'true');
     input.removeAttribute('aria-activedescendant');
+  }
+
+  /* 候选浮层的焦点纪律（2026-12-08，评审 A-P8）：两条规则，分开处理。
+
+     ① 容器隐藏时整块 `inert`（不支持的浏览器退回给每个按钮 `tabindex="-1"`），
+        显示时恢复。实测旧版：Tab 到「单位」输入框之后，下一个停留点是
+        `display:none` 的候选按钮 `unitSuggestions1_option_0`（`visible:false`、`y:0`），
+        光标掉进看不见的地方，用户只能靠猜。
+     ② 候选按钮**永远** `tabindex="-1"`（见 showSuggestions 里建按钮那一行）。
+        这不是偷懒：本控件是带 `aria-activedescendant` 的 combobox，标准键盘模型
+        就是「焦点留在输入框，方向键移动高亮 + Enter 选中」，候选本来就不该被 Tab 进入。
+        实测把 tabindex 恢复（即可 Tab 进候选）的后果：Tab 先落进候选按钮，紧接着
+        blur 关浮层把焦点丢到 body —— 焦点环凭空消失，「单位 → 数量」这一跳反而断了。
+
+     幂等：同一 box 反复调用安全。候选每次显示都重建，所以「解除 inert」放在
+     showSuggestions 里，「加 inert」放在 closeSuggestions 与 popover 的 toggle 里 ——
+     浏览器自己的 light dismiss 会不经 closeSuggestions 关掉浮层，toggle 那条兜住它。 */
+  function setSuggestionsHidden(box, hidden) {
+    if (!box) return;
+    if ('inert' in box) box.inert = hidden;
+    if (typeof box.querySelectorAll !== 'function') return;
+    box.querySelectorAll('button').forEach(node => node.setAttribute('tabindex', '-1'));
   }
 
   // Generic combobox: loadItems(query) -> array; renderOption(item) -> node; onPick(item).
@@ -73,6 +99,13 @@
     if (!box.id || idOwner !== box) box.id = `suggestBox${Math.random().toString(36).slice(2, 8)}`;
     if (box.hasAttribute && box.hasAttribute('popover') && box.matches && box.matches(':popover-open')) box.hidePopover();
     box.classList.add('d-none');
+    // 浏览器自己关掉 popover（点页面空白处、UA 的 light dismiss）时要把里面的按钮
+    // 重新摘出 Tab 序，否则「关掉了但按钮还能 Tab 到」的老问题会回来（见 setSuggestionsHidden）。
+    if (typeof box.addEventListener === 'function') {
+      box.addEventListener('toggle', event => {
+        if (event.newState !== 'open') setSuggestionsHidden(box, true);
+      });
+    }
     const listOnEmpty = options.listOnEmpty === true;
     const listMaxHeight = Number(options.maxHeight) > 0 ? Number(options.maxHeight) : 220;
     let matches = [];

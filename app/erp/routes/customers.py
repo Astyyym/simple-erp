@@ -3,7 +3,13 @@ from uuid import uuid4
 
 from flask import Blueprint, render_template, request, redirect, url_for, Response, jsonify
 from erp.db import get_db
-from erp.services.accounting import create_customer
+from erp.services.accounting import (
+    CUSTOMER_NAME_MAX_LENGTH,
+    CustomerNameConflict,
+    create_customer,
+    customer_name_conflict,
+    normalize_customer_name,
+)
 from erp.services.master_data_import import (
     CUSTOMER_HEADERS,
     CUSTOMER_TEMPLATE_NOTES,
@@ -97,6 +103,40 @@ def _customer_balance_map(conn, customer_ids: list[int]) -> dict[int, int]:
     return {int(row["customer_id"]): int(row["balance_cents"] or 0) for row in rows}
 
 
+def _customer_document_count_map(conn, customer_ids: list[int]) -> dict[int, int]:
+    """一次算出这批客户各有多少张**未删除的单据**（销售/退货 + 拿货 + 退拿货）。
+
+    A5/B3：行内「删除」一次点击就没，删之前必须告诉用户「你正在删掉的是 9 张单据的客户」。
+    单据数在列表页没有现成聚合，这里补一次批量查询（不逐行查，避免 N+1）。
+    口径 = `deleted_at IS NULL`（回收站里的单据不算「还在」），
+    与 `_customer_balance_map()` 取单据的那几张表同源。
+    """
+    ids = sorted({int(value) for value in customer_ids})
+    if not ids:
+        return {}
+    placeholders = ",".join("?" for _ in ids)
+    rows = conn.execute(
+        f"""
+        SELECT customer_id, SUM(doc_count) AS doc_count FROM (
+            SELECT customer_id, COUNT(*) AS doc_count FROM orders
+             WHERE customer_id IN ({placeholders}) AND deleted_at IS NULL
+             GROUP BY customer_id
+            UNION ALL
+            SELECT customer_id, COUNT(*) AS doc_count FROM purchase_orders
+             WHERE customer_id IN ({placeholders}) AND deleted_at IS NULL
+             GROUP BY customer_id
+            UNION ALL
+            SELECT customer_id, COUNT(*) AS doc_count FROM purchase_return_orders
+             WHERE customer_id IN ({placeholders}) AND deleted_at IS NULL
+             GROUP BY customer_id
+        )
+        GROUP BY customer_id
+        """,
+        (*ids, *ids, *ids),
+    ).fetchall()
+    return {int(row["customer_id"]): int(row["doc_count"] or 0) for row in rows}
+
+
 def _customer_list_context(conn, q: str = "", quality: str = "", sort: str = "", order: str = ""):
     # 待补全口径（2026-10-14 第二轮）：来源 = 开单攒出 + 批量导入，且电话与地址都为空。
     # 必须与 services/master_data_quality 同源，别在这里另写一套条件。
@@ -138,10 +178,13 @@ def _customer_list_context(conn, q: str = "", quality: str = "", sort: str = "",
     # 2026-10-24：列表把「期初」换成「欠款」（用户要求，同手机端）。
     # 一次批量 SQL 算好，模板只负责上色（正数绿=别人欠我，负数红=我欠别人）。
     balances = _customer_balance_map(conn, [row["id"] for row in customers])
+    # A5/B3：删除确认文案要报「还有几张单据」，同样一次批量查好（模板只读）。
+    document_counts = _customer_document_count_map(conn, [row["id"] for row in customers])
     records = []
     for row in customers:
         record = dict(row)
         record["balance_cents"] = balances.get(int(row["id"]), 0)
+        record["document_count"] = document_counts.get(int(row["id"]), 0)
         records.append(record)
     if sort == "debt":
         # 欠款正序 = 多→少（柜台最常问「谁欠得多」）；倒序 = 少→多。
@@ -172,20 +215,11 @@ def import_customers():
         message = str(exc) if str(exc) else "请选择要导入的文件"
         with get_db() as conn:
             customers, suggestions, truncated, todo_count = _customer_list_context(conn)
-        return render_template(
-            "customers/list.html",
-            customers=customers,
-            suggestions=suggestions,
-            truncated=truncated,
-            todo_count=todo_count,
-            quality="",
-            sort="",
-            order="",
-            cents_to_yuan=cents_to_yuan,
-            q="",
+        return _render_customer_list(
+            customers, suggestions, truncated, todo_count,
+            status_code=400,
             import_error=message,
-            **_backup_hint(),
-        ), 400
+        )
 
     with get_db() as conn:
         existing_names = {row["name"] for row in conn.execute("SELECT name FROM customers WHERE deleted_at IS NULL")}
@@ -265,20 +299,29 @@ def import_customers_confirm():
                 )
                 result.added += 1
         customers, suggestions, truncated, todo_count = _customer_list_context(conn)
-    return render_template(
-        "customers/list.html",
-        customers=customers,
-        suggestions=suggestions,
-        truncated=truncated,
-        todo_count=todo_count,
-        quality="",
-        sort="",
-        order="",
-        cents_to_yuan=cents_to_yuan,
-        q="",
+    return _render_customer_list(
+        customers, suggestions, truncated, todo_count,
         import_result=result,
-        **_backup_hint(),
     )
+
+
+def _render_customer_list(customers, suggestions, truncated, todo_count, *, status_code: int = 200, **extra):
+    """客户列表页的统一出口（4 条路径都从这里渲染，避免各自漏传新变量）。"""
+    context = {
+        "customers": customers,
+        "suggestions": suggestions,
+        "truncated": truncated,
+        "todo_count": todo_count,
+        "quality": "",
+        "sort": "",
+        "order": "",
+        "cents_to_yuan": cents_to_yuan,
+        "q": "",
+        "name_max_length": CUSTOMER_NAME_MAX_LENGTH,
+        **_backup_hint(),
+    }
+    context.update(extra)
+    return render_template("customers/list.html", **context), status_code
 
 
 @customers_bp.get("/")
@@ -295,20 +338,16 @@ def list_customers():
     order = request.args.get("order", "").strip()
     if order not in ("", "asc", "desc"):
         order = ""
+    # 「客户已存在」页的「返回改成别的名字」= 带着原名回到这一页并把新增面板展开，
+    # 名称预填在框里让用户就地改（D-P1 的第二个出口）。
+    create_open = request.args.get("create") == "1"
+    create_form = {"name": request.args.get("name", "").strip()} if create_open else None
     with get_db() as conn:
         customers, suggestions, truncated, todo_count = _customer_list_context(conn, q, quality, sort, order)
-    return render_template(
-        "customers/list.html",
-        customers=customers,
-        suggestions=suggestions,
-        truncated=truncated,
-        todo_count=todo_count,
-        quality=quality,
-        sort=sort,
-        order=order,
-        cents_to_yuan=cents_to_yuan,
-        q=q,
-        **_backup_hint(),
+    return _render_customer_list(
+        customers, suggestions, truncated, todo_count,
+        quality=quality, sort=sort, order=order, q=q,
+        create_open=create_open, create_form=create_form,
     )
 
 @customers_bp.get("/api/suggestions")
@@ -324,33 +363,96 @@ def customer_suggestions():
 
 @customers_bp.post("/create")
 def create_customer_view():
+    """新增客户：空名/超长（400）与重名（409）都回到人话页面，不再整页 500。
+
+    D-P1/B-B4 实测：重名此前是 `sqlite3.IntegrityError` → 通用「服务器内部错误」，
+    而同期商品重名能正常提示 —— 同一件事两套反馈。这里按「是不是业务冲突」分开：
+    - `CustomerNameConflict` → 409，页面写清「已存在，当前余额 ¥X」并给两个出口；
+    - 其他 `ValueError`（空名、超长）→ 400，回到列表页把新增面板展开、
+      把用户已填的内容原样填回去（不清空）。
+    """
+    form = {
+        "name": (request.form.get("name") or "").strip(),
+        "phone": request.form.get("phone", ""),
+        "address": request.form.get("address", ""),
+        "opening_balance": request.form.get("opening_balance", "0"),
+    }
+    # 期初金额不是数字：维持原有「全篇最好的一条错误提示」形态（error_response 带例子），
+    # 不并进名称校验那条路 —— 那是「填错了什么」而不是「名字不能用」。
     try:
         opening_balance_cents = _requested_opening_balance_cents()
     except ValueError as exc:
         return error_response(str(exc), title="客户未保存", back_url=url_for("customers.list_customers"))
-    create_customer(request.form["name"], request.form.get("phone", ""), request.form.get("address", ""), opening_balance_cents)
+    try:
+        create_customer(form["name"], form["phone"], form["address"], opening_balance_cents)
+    except CustomerNameConflict as conflict:
+        return render_template(
+            "customers/create_conflict.html",
+            conflict=conflict,
+            retry_url=url_for("customers.list_customers", create=1, name=conflict.name),
+            **_backup_hint(),
+        ), 409
+    except ValueError as exc:
+        with get_db() as conn:
+            customers, suggestions, truncated, todo_count = _customer_list_context(conn)
+        return _render_customer_list(
+            customers, suggestions, truncated, todo_count,
+            status_code=400,
+            create_error=str(exc),
+            create_form=form,
+            create_open=True,
+        )
     return redirect(url_for("customers.list_customers"))
 
-@customers_bp.get("/<int:customer_id>/edit")
-def edit_customer(customer_id: int):
+
+def _render_customer_edit(customer_id: int, *, error: str = "", status_code: int = 200, form: dict | None = None):
     with get_db() as conn:
         customer = conn.execute("SELECT * FROM customers WHERE id=? AND deleted_at IS NULL", (customer_id,)).fetchone()
     if customer is None:
         return not_found("客户不存在，可能已被删除或从未存在。", back_url=url_for("customers.list_customers"))
-    return render_template("customers/edit.html", customer=customer, cents_to_yuan=cents_to_yuan)
+    return render_template(
+        "customers/edit.html",
+        customer=customer,
+        form=form,
+        error=error,
+        cents_to_yuan=cents_to_yuan,
+        name_max_length=CUSTOMER_NAME_MAX_LENGTH,
+        **_backup_hint(),
+    ), status_code
+
+
+@customers_bp.get("/<int:customer_id>/edit")
+def edit_customer(customer_id: int):
+    return _render_customer_edit(customer_id)
+
 
 @customers_bp.post("/<int:customer_id>/edit")
 def update_customer(customer_id: int):
+    """改客户档案：名称同样走规范化 + 同名检查（别在改名的入口留一个 500 后门）。"""
+    form = {
+        "name": (request.form.get("name") or "").strip(),
+        "phone": request.form.get("phone", ""),
+        "address": request.form.get("address", ""),
+        "opening_balance": request.form.get("opening_balance", "0"),
+    }
     try:
         opening_balance_cents = _requested_opening_balance_cents()
     except ValueError as exc:
-        return error_response(str(exc), title="客户未保存", back_url=url_for("customers.edit_customer", customer_id=customer_id))
+        return error_response(str(exc), title="客户未保存",
+                              back_url=url_for("customers.edit_customer", customer_id=customer_id))
+    try:
+        name = normalize_customer_name(form["name"])
+    except ValueError as exc:
+        return _render_customer_edit(customer_id, error=str(exc), status_code=400, form=form)
     with get_db() as conn:
         existing = conn.execute("SELECT 1 FROM customers WHERE id=? AND deleted_at IS NULL", (customer_id,)).fetchone()
         if existing is None:
             return not_found("客户不存在，可能已被删除或从未存在。", back_url=url_for("customers.list_customers"))
-        initials, full = build_pinyin_fields(request.form["name"])
-        conn.execute("UPDATE customers SET name=?, phone=?, address=?, opening_balance_cents=?, pinyin_initials=?, pinyin_full=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (request.form["name"], request.form.get("phone", ""), request.form.get("address", ""), opening_balance_cents, initials, full, customer_id))
+        conflict = customer_name_conflict(conn, name, exclude_customer_id=customer_id)
+        if conflict is not None:
+            return _render_customer_edit(customer_id, error=conflict.message, status_code=409, form=form)
+        initials, full = build_pinyin_fields(name)
+        conn.execute("UPDATE customers SET name=?, phone=?, address=?, opening_balance_cents=?, pinyin_initials=?, pinyin_full=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (name, form["phone"], form["address"], opening_balance_cents, initials, full, customer_id))
     return redirect(url_for("customers.list_customers"))
 
 @customers_bp.post("/bulk_delete")

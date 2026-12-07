@@ -111,8 +111,14 @@ def test_first_run_modal_disappears_after_saving_shop_name():
     assert cfg["print_order_address"] == "杭州市西湖区文三路 100 号"
 
 
-def test_first_run_modal_stays_when_shop_name_kept_as_default():
-    """只填打印信息、公司名仍是默认值 → 引导仍要弹（公司名才是触发条件）。"""
+def test_first_run_modal_closes_after_saving_with_default_shop_name():
+    """**行为已修（2026-12-08，D-首启 P4）**：保存成功即写回「引导已完成」。
+
+    旧断言是「店名没改 → 弹窗还要继续弹」，这正是 P4 那个 bug 本身：实测不改店名
+    直接点「保存并开始使用」，弹窗仍在、刷新仍在（`modalPresent: true`），用户看到的是
+    「点了保存没反应还挡着」。现在保存成功一律 `first_run_prompt_dismissed = True`，
+    弹窗不再出现，打印信息照常落库。
+    """
     client = _client()
     client.post("/settings/first-run/save", data={
         "shop_name": "简单ERP",
@@ -121,8 +127,13 @@ def test_first_run_modal_stays_when_shop_name_kept_as_default():
     }, follow_redirects=True)
 
     html = client.get("/").get_data(as_text=True)
-    assert NOTICE_ID in html
-    assert load_config()["print_order_phone"] == "0571-88886666"
+    assert NOTICE_ID not in html
+    cfg = load_config()
+    assert cfg["print_order_phone"] == "0571-88886666"
+    # 沿用既有字段，不新造状态位。
+    assert cfg["first_run_prompt_dismissed"] is True
+    # 「稍后再说」的 7 天冷却逻辑不因为这个改动而变味：snooze 仍是独立字段。
+    assert cfg["first_run_prompt_snoozed_until"] == ""
 
 
 # --------------------------- 关闭 / 重新打开 ---------------------------

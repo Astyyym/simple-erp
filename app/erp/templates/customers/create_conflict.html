@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{#
+  D-P1 / B-B4：新建客户撞上同名时的人话页（HTTP 409）。
+
+  背景：`customers.name` 上有 `UNIQUE` 索引，与软删除残留一起，让「再建一个同名客户」
+  整页变成 500「服务器内部错误」，一个字都没提重名；而同期商品重名会正常提示
+  「商品名称已存在」。本页把三件事一次说清，并给两个出口（B-B3 要求的形态）：
+
+    · 同名**活客户**在 → 「客户「X」已存在，当前余额 ¥Y。」+「查看该客户」/「返回改成别的名字」；
+    · 同名记录在**回收站** → 「「X」在回收站，恢复后可继续使用。」+「去回收站恢复」。
+
+  两个出口都不是死路：第二个出口会把新增面板展开并把原名预填回输入框（就地改造原名）。
+#}
+{% block content %}
+<header class="page-header">
+  <h2>客户未保存</h2>
+  <div class="page-actions"><a class="btn btn-secondary page-return" href="/customers/">返回客户管理</a></div>
+</header>
+<div class="conflict-panel" role="alert">
+  <div class="conflict-mark" aria-hidden="true">!</div>
+  <div class="conflict-body">
+    <p class="conflict-text">{{ conflict.message }}</p>
+    <p class="conflict-hint">
+      {% if conflict.recycled %}
+        回收站里的客户仍占着这个名字，恢复它就能接着用；如果这是另一家同名客户，请换个名字（例如在名字后面加门店或区域）。
+      {% else %}
+        客户名称必须唯一，这样开单、收款、对账才能指向同一个人。如果这是另一家同名客户，请换个名字（例如「{{ conflict.name }}（南门）」）。
+      {% endif %}
+    </p>
+    <div class="conflict-actions">
+      {% if conflict.recycled %}
+      <a class="btn btn-primary" href="/recycle/">去回收站恢复</a>
+      {% else %}
+      <a class="btn btn-primary" href="/customers/{{ conflict.customer_id }}/edit">查看该客户</a>
+      {% endif %}
+      <a class="btn btn-outline-secondary" href="{{ retry_url }}">返回改成别的名字</a>
+    </div>
+  </div>
+</div>
+<style>
+  .conflict-panel{
+    display:flex;gap:14px;align-items:flex-start;
+    max-width:860px;padding:18px 20px;
+    border:1px solid color-mix(in srgb,var(--erp-warn-border) 60%,var(--erp-border));
+    border-radius:var(--erp-radius);
+    background:var(--erp-warn-bg);
+    box-shadow:var(--erp-glass-shadow);
+  }
+  .conflict-mark{
+    flex:0 0 30px;width:30px;height:30px;display:grid;place-items:center;
+    border-radius:50%;font-weight:700;font-size:16px;color:#fff;background:var(--erp-warn);
+  }
+  .conflict-body{min-width:0}
+  .conflict-text{margin:0;font-size:15px;font-weight:600;color:var(--erp-ink);overflow-wrap:anywhere;line-height:1.7}
+  .conflict-hint{margin:8px 0 0;font-size:13px;color:var(--erp-muted);line-height:1.65}
+  .conflict-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+</style>
+{% endblock %}

@@ -497,9 +497,13 @@ def _list_documents(
     for _, branch_params in branches:
         params.extend(branch_params)
 
+    # 排序与桌面端单据列表一致：只按「业务日期倒序 + id 倒序」。
+    # 旧的 `..., order_type, id DESC` 会先按类型名分组（purchase_return → purchase
+    # → return → sale），同一天的退货、拿货被整体顶到销售单前面 —— 手机端列表
+    # 第一条常常是一张几千元的退货，店主以为今天在赔钱（`.alma/ux-review` A2）。
     rows = conn.execute(
         f"SELECT {DOCUMENT_COLUMNS} FROM ({union_sql})"
-        " ORDER BY business_date DESC, order_type, id DESC LIMIT ?",
+        " ORDER BY business_date DESC, id DESC LIMIT ?",
         (*params, max(limit, 1) + 1),
     ).fetchall()
     truncated = len(rows) > limit

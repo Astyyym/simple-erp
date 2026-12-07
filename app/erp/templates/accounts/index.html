@@ -54,6 +54,25 @@
   .ledger-detail-error { color:var(--erp-danger);font-size:12px; }
   @media (prefers-reduced-motion: reduce) { .ledger-detail-inner { transition:none; } }
   .entry-grid { margin-top:18px; }.entry-card h4 { margin:0 0 10px;font-size:14px; }.entry-form { display:grid;grid-template-columns:minmax(120px,.7fr) minmax(150px,1fr) auto;align-items:end;gap:9px; }.entry-form .form-control { min-height:37px; }.entry-note { margin-bottom:0; }
+  /* 收款卡（2026-12-07，B5/B6/B7）：标题写死「客户 · 当前余额」；金额/方式 + 日期/备注
+     两行排布，保存按钮单独一行靠右 —— 半宽卡片里放得下，也不挤扁日期框。 */
+  .entry-form-payment { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .entry-form-payment .field-wide { grid-column:1/-1; }
+  .entry-form-payment .entry-submit { display:flex;justify-content:flex-end; }
+  .entry-card h4 .entry-card-balance { color:var(--erp-muted);font-weight:600;font-size:12.5px; }
+  .entry-warning { margin:8px 0 0;padding:6px 9px;border-radius:6px;background:rgba(199,53,53,.09);color:var(--erp-danger);font-size:12px;font-weight:600; }
+  .entry-warning[hidden] { display:none; }
+  /* 收款/作废回执（B7 + C9）：保存了就要看得见，且要说清「这笔在不在当前区间」。 */
+  .entry-notice { display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 10px; }
+  /* 页头应收合计（B9）：老板娘每天最想看的两个数 —— 总共被欠多少、几家欠款。 */
+  .account-receivable { display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:0 0 12px;font-size:13px; }
+  .account-receivable .receivable-value { font-size:23px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--erp-success); }
+  .account-receivable .receivable-meta { color:var(--erp-muted);font-size:12px; }
+  /* 余额表头部（B9）：标题 + 家数 + 「只看欠款」开关（复选框，无 JS 也能用）。 */
+  .balance-heading { display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 9px; }.balance-heading h3 { margin:0;font-size:17px; }
+  .balance-tools { display:flex;align-items:center;gap:8px;margin-left:auto; }
+  .balance-side { color:var(--erp-muted);font-size:11px; }
+  .balance-direction { font-size:12px;font-variant-numeric:tabular-nums; }
   .void-dialog { width:min(420px,calc(100vw - 28px));padding:0;color:var(--erp-ink);background:var(--erp-surface);border:1px solid var(--erp-border);border-radius:9px;box-shadow:0 24px 64px rgba(0,0,0,.25); }.void-dialog::backdrop { background:rgba(15,23,42,.42);backdrop-filter:blur(2px); }.void-body { padding:20px; }.void-body h3 { margin:0 0 5px;font-size:17px; }.void-body p { color:var(--erp-muted);font-size:12px; }.dialog-actions { display:flex;justify-content:flex-end;gap:8px;margin-top:14px; }
   @media(max-width:1050px) { .account-filter { grid-template-columns:repeat(4,minmax(115px,1fr)); }.customer-field { grid-column:span 2; } }
   @media(max-width:760px) { .account-filter { grid-template-columns:repeat(2,minmax(0,1fr)); }.customer-field { grid-column:1/-1; }.account-summary-grid,.entry-grid { grid-template-columns:1fr;gap:10px; }.account-filter .btn { width:100%; }.summary-value { font-size:27px; } }
@@ -62,6 +81,27 @@
 
 <h2>账款管理</h2>
 <p data-ui-hint class="account-subtitle">当前余额与筛选期间发生额分开展示；销售、退货、拿货、退拿货、收款和调整统一留在客户往来流水中。</p>
+{# 应收合计（2026-12-07，B9）：正数余额求和，负数余额（我欠对方）不计入应收。
+   口径 = 账户服务 `customer_balance_map()`，与下方余额表 / 流水 #currentBalance 同一套加减法。 #}
+<p class="account-receivable" id="receivableTotal">
+  <span>应收合计</span>
+  <strong class="receivable-value">{{ '−' if receivable_total_cents < 0 }}¥{{ cents_to_yuan(receivable_total_cents|abs) }}</strong>
+  <span class="receivable-meta">· {{ debtor_count }} 家欠款（只合计正数余额；负数=我欠对方，不计入应收）</span>
+</p>
+{% if notice %}
+{# 收款/作废回执（B7 + C9）：写进库的每一笔都要在页面上留一句回执 + 当前余额。 #}
+<div class="alert alert-success entry-notice" role="status" id="paymentNotice">
+  {% if notice.kind == 'void' %}
+  <span>已作废，余额恢复为 {{ balance_money(notice.current_balance_cents) }}。</span>
+  {% else %}
+  <span id="paymentNoticeText">已登记 {{ money(notice.amount_cents) }} 收款（{{ notice.date }}）。</span>
+  {% if not notice.in_range %}
+  <span id="paymentNoticeOutOfRange">它不在当前 {{ notice.range_label }} 区间 —— <a class="link-action" id="paymentNoticeLink" href="{{ notice.all_dates_url }}">点此查看（全部日期）</a>。</span>
+  {% endif %}
+  <span class="balance-side">当前余额 {{ balance_money(notice.current_balance_cents) }}</span>
+  {% endif %}
+</div>
+{% endif %}
 <form class="card card-body account-filter" method="get" data-inplace action="{{ url_for('accounts.accounts') }}">
   <div class="customer-field"><label for="ledgerCustomerInput">客户</label>
     <div class="suggest-wrap">
@@ -130,18 +170,26 @@
 </section>
 
 <section class="entry-grid" aria-label="新增账务记录">
-  <article class="card entry-card"><h4>登记收款</h4>
-    <form class="entry-form" method="post" action="{{ url_for('accounts.payment') }}">
+  {# 2026-12-07（B5）：卡片标题写死「客户 · 当前余额」——收款卡上不出现客户名，
+     用户在客户框里改成别人时根本看不出会记到谁头上。hidden customer_id 取服务端
+     渲染的 selected_customer.id，**不跟客户搜索框联动**，避免「看着 A 记到 B」。 #}
+  <article class="card entry-card"><h4 id="paymentCardTitle">登记收款 · {{ selected_customer.name }} · <span class="entry-card-balance">当前余额 {{ balance_money(ledger.current_balance_cents) }}</span></h4>
+    <form class="entry-form entry-form-payment" id="paymentForm" method="post" action="{{ url_for('accounts.payment') }}">
       <input type="hidden" name="customer_id" value="{{ selected_customer.id }}"><input type="hidden" name="start_date" value="{{ start_date }}"><input type="hidden" name="end_date" value="{{ end_date }}">
       <div class="field"><label for="paymentAmount">收款金额（元）</label><input class="form-control" id="paymentAmount" name="amount" type="number" min="0.01" step="0.01" placeholder="例如 500.00" required></div>
-      <div class="field"><label for="paymentMethod">收款方式</label><input class="form-control" id="paymentMethod" name="method" value="现金" required></div><button class="btn btn-success" type="submit">保存收款</button>
-    </form><p data-ui-hint class="entry-note">收款金额按正数录入，保存后作为一条可追溯流水；余额影响为负数。</p>
+      <div class="field"><label for="paymentMethod">收款方式</label><input class="form-control" id="paymentMethod" name="method" value="现金" required></div>
+      <div class="field"><label for="paymentDate">收款日期</label><input class="form-control" id="paymentDate" name="payment_date" type="date" value="{{ today }}" required></div>
+      <div class="field"><label for="paymentNotes">备注（可选）</label><input class="form-control" id="paymentNotes" name="notes" maxlength="200" placeholder="例如：9-28 微信转账，补录"></div>
+      <div class="field field-wide entry-submit"><button class="btn btn-success" id="paymentSubmit" type="submit" data-requires-customer>保存收款</button></div>
+    </form>
+    <p class="entry-warning" id="entryCustomerHint" role="alert" hidden>客户框已改动但还没从候选里选中客户 —— 请先选择客户，再保存（否则可能记到上一位客户名下）。</p>
+    <p data-ui-hint class="entry-note">金额按正数录入；日期默认今天，补录旧账直接改日期。备注会作为这条流水的摘要显示。</p>
   </article>
   <article class="card entry-card"><h4>账务调整</h4>
     <form class="entry-form" method="post" action="{{ url_for('accounts.adjustment') }}">
       <input type="hidden" name="customer_id" value="{{ selected_customer.id }}"><input type="hidden" name="start_date" value="{{ start_date }}"><input type="hidden" name="end_date" value="{{ end_date }}">
       <div class="field"><label for="adjustmentAmount">调整金额（元）</label><input class="form-control" id="adjustmentAmount" name="amount" type="number" step="0.01" placeholder="可输入负数" required></div>
-      <div class="field"><label for="adjustmentReason">调整原因</label><input class="form-control" id="adjustmentReason" name="reason" placeholder="填写可追溯原因" required></div><button class="btn btn-warning" type="submit">保存调整</button>
+      <div class="field"><label for="adjustmentReason">调整原因</label><input class="form-control" id="adjustmentReason" name="reason" placeholder="填写可追溯原因" required></div><button class="btn btn-warning" type="submit" data-requires-customer>保存调整</button>
     </form><p data-ui-hint class="entry-note">调整日期按记录创建时的本地日期；更正请先作废原记录，再新增正确记录。</p>
   </article>
 </section>
@@ -295,10 +343,27 @@
    旧代码实例（5099）做过对照实验复现。两个分支同 id 后，未选中 ⇄ 已选中都能就地替换。 #}
 <section class="mt-4" id="accountsResults" data-refresh-fragment aria-labelledby="customerBalancesHeading">
   {% if customer_error %}<div class="alert alert-danger" role="alert">{{ customer_error }}</div>{% endif %}
-  <h3 id="customerBalancesHeading">客户当前余额</h3>
-  {% if customers %}<div class="table-responsive"><table class="table align-middle"><thead><tr><th scope="col">客户</th><th scope="col">当前余额</th><th scope="col">操作</th></tr></thead><tbody>
-    {% for customer in customers %}<tr><td>{{ customer.name }}</td><td class="amount">{{ balance_money(balances.get(customer.id, 0)) }}</td><td><a class="link-action" href="{{ url_for('accounts.accounts', customer_id=customer.id) }}">查看流水 →</a></td></tr>{% endfor %}
-  </tbody></table></div>{% else %}<p class="text-muted">还没有客户资料。</p>{% endif %}
+  {# 余额表头部（2026-12-07，B9）：家数 + 「只看欠款」开关（普通 GET 参数 + noscript 按钮，
+     没有 JS 也能用；有 JS 时勾选即刷新，走页面既有的就地替换）。 #}
+  <div class="balance-heading">
+    <h3 id="customerBalancesHeading">{% if debt_only %}欠款客户{% else %}客户当前余额{% endif %}</h3>
+    <span class="balance-side">{{ balance_rows|length }} 家{% if debt_only %} · 只看欠款{% endif %}</span>
+    <form class="balance-tools" id="balanceTools" method="get" data-inplace action="{{ url_for('accounts.accounts') }}">
+      <input type="hidden" name="sort" value="{{ balance_sort }}"><input type="hidden" name="order" value="{{ balance_order }}">
+      <label class="type-chip"><input type="checkbox" name="debt_only" value="1" {{ 'checked' if debt_only }} onchange="this.form.requestSubmit()">只看欠款</label>
+      <noscript><button class="btn btn-sm btn-outline-secondary" type="submit">应用筛选</button></noscript>
+    </form>
+  </div>
+  {% if balance_rows %}<div class="table-responsive"><table class="table align-middle"><thead><tr>
+    <th scope="col">客户</th>
+    <th scope="col"><a class="link-action" id="balanceSortLink" data-inplace href="{{ balance_sort_url }}" title="点击切换 {% if balance_order == 'desc' %}欠款少的在前{% else %}欠款多的在前{% endif %}">当前余额 <span class="balance-direction">{{ '↓ 多→少' if balance_order == 'desc' else '↑ 少→多' }}</span></a></th>
+    <th scope="col">操作</th></tr></thead><tbody>
+    {% for row in balance_rows %}<tr><td>{{ row.name }}</td>
+      <td class="amount {% if row.balance_cents < 0 %}negative{% elif row.balance_cents > 0 %}positive{% endif %}">{{ balance_money(row.balance_cents) }}{% if row.balance_cents %} <span class="balance-side">（{{ '对方欠我' if row.balance_cents > 0 else '我欠对方' }}）</span>{% endif %}</td>
+      <td><a class="link-action" href="{{ url_for('accounts.accounts', customer_id=row.id) }}">查看流水 →</a></td></tr>{% endfor %}
+  </tbody></table></div>
+  {% elif debt_only %}<p class="text-muted">当前没有欠款客户：所有客户余额都不大于 0。</p>
+  {% else %}<p class="text-muted">还没有客户资料。</p>{% endif %}
 </section>
 {% endif %}
 <script src="{{ url_for('static', filename='order-entry-common.js') }}?v=5"></script>
@@ -312,6 +377,16 @@
   const box = document.getElementById('ledger_customer_suggestions');
   const hidden = document.getElementById('ledgerCustomer');
   if (!input || !box || !hidden) return;
+  // B5：客户框被改而 hidden customer_id 为空时，收款/调整两个保存按钮 disabled
+  // + 一行「请先选择客户」。没有 JS 时按钮仍可用（旧行为），但一旦有人打字就会
+  // 立刻进入「不确定客户」状态，不会闷声把 1.00 记到上一位客户头上。
+  const guardEntry = () => {
+    const ready = Boolean(hidden.value);
+    document.querySelectorAll('[data-requires-customer]').forEach(button => { button.disabled = !ready; });
+    const warning = document.getElementById('entryCustomerHint');
+    if (warning) warning.hidden = ready;
+  };
+  guardEntry();
   ErpOrderEntry.bindAutocomplete(
     input,
     box,
@@ -323,9 +398,9 @@
     item => { const node = document.createElement('span'); node.textContent = item.name; return node; },
     // 选中后把完整客户名写回可见输入框：只写 hidden id 的话，框里还留着半截输入，
     // 用户看到的就是「点了候选没反应、名字不上去」（2026-11-08 修复）。
-    item => { input.value = item.name; hidden.value = item.id; },
+    item => { input.value = item.name; hidden.value = item.id; guardEntry(); },
     // 改字即清空已选 id：否则「选了 A 再把名字改成 B」会带着 A 的 id 去查流水。
-    () => { hidden.value = ''; },
+    () => { hidden.value = ''; guardEntry(); },
   );
 })();
 </script>

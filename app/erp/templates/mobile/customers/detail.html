@@ -5,7 +5,7 @@
 {% block page_key %}customer{% endblock %}
 
 {% block header %}
-{{ hd(detail.customer.name, "客户详情", back_url=url_for('mobile.customers')) }}
+{{ hd(detail.customer.name, "客户详情", back_url=back_url) }}
 {% endblock %}
 
 {% block body %}
@@ -61,15 +61,15 @@
 {% endif %}
 
 {# 历史单据：按用户要求排在最近流水之前。
-   **不可点击**（2026-10-18 用户明确要求）：这里是只读摘要，不提供单据详情入口，
-   避免用户在「半截摘要」里翻找；要看详情统一走下面的「查看该客户的全部单据」，
-   到单据页去（那边有时间筛选和类型筛选，还能翻全部页）。
-   所以用 div 而不是 a —— 没有 href 就不会有可点错觉。 #}
+   2026-10-25 改为**可点**（`.alma/ux-review` C9）：上一版故意用 `<div>` 做成不可点，
+   理由是「别在半截摘要里翻找」；实际用起来是一行写着单号却点不动的东西。
+   单据详情页本来就是只读页（没有编辑/作废/删除入口），点进去零风险，
+   返回落点用本页 URL，回来后还是这个客户。 #}
 <div class="group-label"><b>历史单据</b><span>含拿货与退拿货</span></div>
 {% if detail.documents %}
 <div class="card" style="padding:0 var(--pad-card)">
   {% for document in detail.documents %}
-  <div class="row" style="cursor:default">
+  <a class="row" href="{{ url_for('mobile.order_detail', order_type=document.order_type, document_id=document.id, back=request.full_path) }}">
     <span class="grow">
       {# 左侧：日期 + 单号（用户指定顺序）。类型只在右侧胶囊里出现一次，不重复。 #}
       <span class="t">{{ document.business_date }}</span>
@@ -80,7 +80,8 @@
       <span class="tag t-{{ document.order_type }}">{{ document.type_label }}</span>
       <span class="num{{ ' negamount' if document.amount_cents < 0 }}">{{ money_exact(document.amount_cents) }}</span>
     </span>
-  </div>
+    <span class="chev">{{ chev() }}</span>
+  </a>
   {% endfor %}
 </div>
 {% else %}

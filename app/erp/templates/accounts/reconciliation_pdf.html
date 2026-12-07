@@ -1,52 +1,73 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><style>
-@page { size: A4 portrait; margin: 9mm 11mm; @bottom-center { content: counter(page) " / " counter(pages); font-size:10px; } }
+@page { size: A4 portrait; margin: 8mm 11mm; @bottom-center { content: counter(page) " / " counter(pages); font-size:10px; } }
 body { font-family: "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; margin: 0; color: #000; }
 .page { box-sizing: border-box; }
-h1 { text-align:center; margin:0 0 3mm; font-size:22px; } .subtitle{text-align:center;font-size:16px;margin-bottom:4mm}
-.meta{display:grid;grid-template-columns:1fr 1fr;gap:2mm;font-size:13px;margin-bottom:4mm}
-table{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed}td,th{border:1px solid #333;padding:1.3mm 1mm;text-align:center;vertical-align:middle;overflow-wrap:anywhere}.name{text-align:left}.return-row,.return-row td{color:#c00000}
+h1 { text-align:center; margin:0 0 1.5mm; font-size:19px; } .subtitle{text-align:center;font-size:15px;margin-bottom:2mm}
+.meta{display:grid;grid-template-columns:1fr 1fr;gap:1mm 2mm;font-size:12px;margin-bottom:2mm}
+table{width:100%;border-collapse:collapse;font-size:11px;table-layout:fixed}td,th{border:1px solid #333;padding:.9mm 1mm;text-align:center;vertical-align:middle;overflow-wrap:anywhere}.name{text-align:left}.return-row,.return-row td{color:#c00000}
 /* 整单交易总额＝该单只计一次的口径，独立竖列 + 整列加深（2026-10-14 用户要求）。
    配方与已验收的账款流水 PDF「单据金额」列一致：加粗 700 + 深墨蓝 #0f2b46
    + 浅蓝底 #dce9f8（表头 #cfe0f4）。
-   2026-10-15 用户要求改为：金额只印在「日期 · 单号 · 类型」那一行的右侧，
+   2026-10-15 用户要求改为：金额只印在「类型 · 日期 · 单号」那一行的右侧，
    下方逐条商品行不再重复（空单元格保留底色，整列仍是连续加深的一条）。
    单据整体不跨页（tbody.document{break-inside:avoid}），所以续页看不到金额的风险不存在。
    坑（见 print-offset-calibration reference）：列底色选择器必须限定 td/th，
    写成 `.col-doc-total{background}` 会命中 <colgroup> 里的 <col> 让
    WeasyPrint 在 layout_backgrounds 崩；td 跨页拆分加底色是安全的（90 行实测）。 */
 .document-head td{background:#f3f3f3;font-weight:600}
+/* 单据头行补 2 字类型前缀（2026-12-07，B 报告 C4）：客户看不出那笔为什么是负号，
+   纸上必须有「拿货/退拿货」这类字样，与「拿货=我们从对方进货，冲减应收」的页脚呼应。 */
+.doc-type{display:inline-block;font-weight:700}
 th.col-doc-total{background:#cfe0f4;color:#0f2b46}
 td.col-doc-total{background:#dce9f8;color:#0f2b46;font-weight:700;text-align:right;white-space:nowrap}
-.section-title{font-size:15px;font-weight:700;margin:6mm 0 2mm;text-align:center}
+.section-title{font-size:13.5px;font-weight:700;margin:2.5mm 0 1.2mm;text-align:center}
 /* 四类开单各自一个矩形框：上侧类型、下方该类型金额（2026-10-15 用户要求，
-   取代原「资金往来与余额」整段：说明小字 + 逐笔资金明细表 + 四格余额卡片）。 */
-.type-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:2mm}
-.type-cell{border:1px solid #333;padding:2mm;text-align:center}
-.type-label{font-size:10.5px;color:#444}
-.type-value{font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:1mm}
-.summary-lines{margin-top:3mm;text-align:center;font-size:12.5px;line-height:1.9}
-.summary-lines .grand{font-size:14px;font-weight:700}
-.signatures{display:grid;grid-template-columns:1fr 1fr;gap:25mm;margin-top:18mm;font-size:13px}thead{display:table-header-group}tbody.document{break-inside:avoid}.notes td{text-align:left;font-size:11px}
+   取代原「资金往来与余额」整段：说明小字 + 逐笔资金明细表 + 四格余额卡片）。
+   2026-12-07（B 报告 B2）：汇总段（四格 + 三行结论 + 签字栏）整体 break-inside:avoid，
+   四格与签字栏的留白同时收紧，让 7 张单 18 行明细的实测样张整段落在第 1 页。 */
+.summary-block{break-inside:avoid;page-break-inside:avoid}
+.type-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:1.4mm}
+.type-cell{border:1px solid #333;padding:.9mm 1mm;text-align:center}
+.type-label{font-size:10px;color:#444}
+.type-value{font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:.4mm}
+/* 三行主结论（2026-12-07，B1）：期初应收 / 本期净变动 / 本期末应收。
+   对账的终点是「你还欠我多少」，所以期末一行最大最粗，是整张纸唯一的主角；
+   老用户熟悉的「资金流水合计 / 流水总额 / 汇总」降为下方小字副行，词不动。 */
+.balance-lines{margin-top:2mm;text-align:center;font-size:12px;line-height:1.6}
+.balance-row{font-variant-numeric:tabular-nums}
+.balance-final{margin-top:.8mm;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}
+.balance-final .balance-final-value{font-size:19px}
+.legacy-lines{margin-top:.8mm;color:#333;font-size:10.5px;line-height:1.5;font-variant-numeric:tabular-nums}
+.footnote{margin-top:1.2mm;text-align:center;font-size:9.5px;color:#444;line-height:1.45}
+.signatures{display:grid;grid-template-columns:1fr 1fr;gap:25mm;margin-top:7mm;font-size:13px;break-inside:avoid;page-break-inside:avoid}thead{display:table-header-group}tbody.document{break-inside:avoid}.notes td{text-align:left;font-size:10.5px}
 </style></head><body><section class="page">
-<h1>{{ config.shop_name }}</h1><div class="subtitle">往来对账单</div>
-<div class="meta"><span>往来对象：{{ snapshot.customer.name }}</span><span>对账期间：{{ snapshot.start_date or '最早' }} 至 {{ snapshot.end_date or '最新' }}</span></div>
-<table><colgroup><col><col style="width:15mm"><col style="width:12mm"><col style="width:20mm"><col style="width:22mm"><col style="width:26mm"></colgroup>
-<thead><tr><th>商品名称</th><th>单位</th><th>数量</th><th>业务单价</th><th>明细金额</th><th class="col-doc-total">整单交易总额</th></tr></thead>
-{% for doc in documents %}<tbody class="document {{ 'return-row' if doc.order.total_amount_cents < 0 else '' }}">
-{# 单据标头只印「日期 · 单号」：类型/方向（如「销售单 · 卖给对方（+）」）不再上纸（2026-11-08 用户要求）。 #}
-<tr class="document-head"><td colspan="5">{{ doc.order.order_date }} · {{ doc.order.order_no }}</td><td class="col-doc-total">¥{{ cents_to_yuan(doc.order.total_amount_cents) }}</td></tr>
-{% for item in doc['items'] %}<tr><td class="name">{{ item.product_name }}</td><td>{{ item.unit }}</td><td>{{ format_quantity(item.quantity, item.unit) }}</td><td>¥{{ cents_to_yuan(item.unit_price_cents) }}</td><td>¥{{ cents_to_yuan(item.subtotal_cents) }}</td><td class="col-doc-total"></td></tr>{% endfor %}
-{% if doc.order.notes %}<tr class="notes"><td colspan="6">备注：{{ doc.order.notes }}</td></tr>{% endif %}</tbody>{% endfor %}</table>
-
 {% set funds = snapshot.funds %}
+{# 页眉（2026-12-07，B1）：店名 + 订货电话 + 对账日期 + 往来对象 + 对账期间。
+   客户拿着这张纸回电话时，纸上必须找得到「哪家店、哪一天打的」。 #}
+<h1>{{ config.shop_name }}</h1><div class="subtitle">往来对账单</div>
+<div class="meta">
+  <span>往来对象：{{ snapshot.customer.name }}</span>
+  <span>对账期间：{{ snapshot.start_date or '最早' }} 至 {{ snapshot.end_date or '最新' }}</span>
+  <span>对方电话：{{ snapshot.customer.phone or '—' }}</span>
+  <span>对账日期：{{ funds.print_date }}</span>
+  {% if config.get('print_order_phone') %}<span>联系电话：{{ config.get('print_order_phone') }}</span>{% endif %}
+</div>
 {% set type_totals = snapshot.type_totals_cents %}
-{# 汇总段（2026-10-15 用户要求）：四类各一个矩形框 + 居中三行文字。
+{# 汇总段（2026-10-15 用户要求）：四类各一个矩形框 + 居中文字。
    资金流水合计 = 收款（−）+ 账务调整（±），与「账款管理」台账同一口径；
-   流水总额 = 上方四个框之和（选中单据净额）；汇总 = 两者相加。
-   默认全选时汇总恰好等于台账的区间净变动；取消勾选后它是「选中单据 + 全部资金」的口径。 #}
+   流水总额 = 四个框之和（选中单据净额）；汇总 = 两者相加。
+   2026-12-07（B1/B2）主结论换成三行余额，数据全部来自 `_funds_section` 现成的
+   `start_balance_cents / net_change_cents / end_balance_cents`（与账款页 #currentBalance
+   同一个 ledger 函数），模板内不新造加减法：
+     期初应收（至 {首日前一天}） + 本期净变动 = 本期末应收
+   「资金流水合计 / 流水总额 / 汇总」原词保留为副行，只降级为小字。
+   位置从纸尾挪到纸头（2026-12-07，B2 验收「2 页时汇总段完整在第 1 页」）：
+   明细多到要两页时，结论跟着明细跑到第 2 页就等于没结论 —— 收钱的人只看第一页。
+   整段 break-inside:avoid，任何一页都不会只剩半截。 #}
 {% set funds_net = funds.payment_cents + funds.adjustments_cents %}
 {% set grand_total = snapshot.selected_total_cents + funds_net %}
+<div class="summary-block">
 <div class="section-title">对账汇总</div>
 <div class="type-grid">
   <div class="type-cell"><div class="type-label">销售（+）</div><div class="type-value">¥{{ cents_to_yuan(type_totals.sale|abs) }}</div></div>
@@ -54,10 +75,31 @@ td.col-doc-total{background:#dce9f8;color:#0f2b46;font-weight:700;text-align:rig
   <div class="type-cell"><div class="type-label">拿货（−）</div><div class="type-value">¥{{ cents_to_yuan(type_totals.purchase|abs) }}</div></div>
   <div class="type-cell"><div class="type-label">退拿货（+）</div><div class="type-value">¥{{ cents_to_yuan(type_totals.purchase_return|abs) }}</div></div>
 </div>
-<div class="summary-lines">
-  <div>资金流水合计：{{ '+' if funds_net > 0 }}{{ '−' if funds_net < 0 }}¥{{ cents_to_yuan(funds_net|abs) }}</div>
-  <div>流水总额：{{ '+' if snapshot.selected_total_cents > 0 }}{{ '−' if snapshot.selected_total_cents < 0 }}¥{{ cents_to_yuan(snapshot.selected_total_cents|abs) }}</div>
-  <div class="grand">汇总：{{ '+' if grand_total > 0 }}{{ '−' if grand_total < 0 }}¥{{ cents_to_yuan(grand_total|abs) }}</div>
+<div class="balance-lines">
+  <div class="balance-row">期初应收（{% if funds.start_label_date %}至 {{ funds.start_label_date }}{% else %}建账以来{% endif %}）：{{ '−' if funds.start_balance_cents < 0 }}¥{{ cents_to_yuan(funds.start_balance_cents|abs) }}</div>
+  <div class="balance-row">本期净变动：{{ '+' if funds.net_change_cents > 0 }}{{ '−' if funds.net_change_cents < 0 }}¥{{ cents_to_yuan(funds.net_change_cents|abs) }}</div>
+  <div class="balance-final">本期末应收：<span class="balance-final-value">{{ '−' if funds.end_balance_cents < 0 }}¥{{ cents_to_yuan(funds.end_balance_cents|abs) }}</span></div>
 </div>
+<div class="legacy-lines">
+  <div>资金流水合计：{{ '+' if funds_net > 0 }}{{ '−' if funds_net < 0 }}¥{{ cents_to_yuan(funds_net|abs) }} · 流水总额：{{ '+' if snapshot.selected_total_cents > 0 }}{{ '−' if snapshot.selected_total_cents < 0 }}¥{{ cents_to_yuan(snapshot.selected_total_cents|abs) }} · 汇总：{{ '+' if grand_total > 0 }}{{ '−' if grand_total < 0 }}¥{{ cents_to_yuan(grand_total|abs) }}</div>
+</div>
+{# 区间截止日之后还有账时，纸上的「本期末应收」与屏幕 #currentBalance 必然不同。
+   亲兄弟明算账：把差额和今天的余额一起印出来，客户拿纸对屏幕时不会以为账错了。 #}
+{% set post_period_cents = funds.current_balance_cents - funds.end_balance_cents %}
+<div class="footnote">正数=对方欠本店，负数=本店欠对方；拿货=本店从对方进货，冲减应收。<br>
+{% if post_period_cents %}截止日（{{ snapshot.end_date }}）之后另有 {{ '+' if post_period_cents > 0 }}{{ '−' if post_period_cents < 0 }}¥{{ cents_to_yuan(post_period_cents|abs) }} 变动，当前余额（全部日期）= {{ '−' if funds.current_balance_cents < 0 }}¥{{ cents_to_yuan(funds.current_balance_cents|abs) }}。<br>{% endif %}
+「流水总额」只合计上方单据，「汇总」再加资金流水合计；上方的「本期末应收」是本张纸的结论。</div>
+</div>
+
+<table><colgroup><col><col style="width:15mm"><col style="width:12mm"><col style="width:20mm"><col style="width:22mm"><col style="width:26mm"></colgroup>
+<thead><tr><th>商品名称</th><th>单位</th><th>数量</th><th>业务单价</th><th>明细金额</th><th class="col-doc-total">整单交易总额</th></tr></thead>
+{# 单据头行 = 2 字类型 + 日期 + 单号（2026-12-07，C4）：没有类型，客户对不出
+   「为什么这一笔是减号」；方向仍不上纸，靠页脚一句话与符号解释。 #}
+{% set doc_type_short = {"sale": "销售", "customer_return": "退货", "purchase": "拿货", "purchase_return": "退拿货"} %}
+{% for doc in documents %}<tbody class="document {{ 'return-row' if doc.order.total_amount_cents < 0 else '' }}">
+<tr class="document-head"><td colspan="5"><span class="doc-type">{{ doc_type_short.get(doc.order.order_type, doc.order.type_label) }}</span> · {{ doc.order.order_date }} · {{ doc.order.order_no }}</td><td class="col-doc-total">¥{{ cents_to_yuan(doc.order.total_amount_cents) }}</td></tr>
+{% for item in doc['items'] %}<tr><td class="name">{{ item.product_name }}</td><td>{{ item.unit }}</td><td>{{ format_quantity(item.quantity, item.unit) }}</td><td>¥{{ cents_to_yuan(item.unit_price_cents) }}</td><td>¥{{ cents_to_yuan(item.subtotal_cents) }}</td><td class="col-doc-total"></td></tr>{% endfor %}
+{% if doc.order.notes %}<tr class="notes"><td colspan="6">备注：{{ doc.order.notes }}</td></tr>{% endif %}</tbody>{% endfor %}</table>
+{# 签字栏留在纸尾（明细之后）：客户看完逐笔明细再签字，签在汇总上面等于没看。 #}
 <div class="signatures"><span>对方确认：________________</span><span>日期：________________</span></div>
 </section></body></html>

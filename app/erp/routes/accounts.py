@@ -1,6 +1,8 @@
+from datetime import date
 from decimal import InvalidOperation
+from urllib.parse import quote
 
-from flask import Blueprint, render_template, request, redirect, url_for, send_file, jsonify
+from flask import Blueprint, render_template, request, redirect, url_for, jsonify
 import re
 import sqlite3
 
@@ -8,6 +10,7 @@ from erp.db import get_db
 from erp.services.accounting import (
     add_payment,
     add_adjustment,
+    customer_balance_map,
     get_customer_account_ledger,
     get_ledger_document_items,
     void_payment as void_payment_record,
@@ -52,59 +55,51 @@ def accounts():
     start_date = request.args.get("start_date", "").strip()
     end_date = request.args.get("end_date", "").strip()
     type_filter = [t for t in request.args.getlist("type") if t]
+    # 客户余额表（2026-12-07，B9）：排序与「只看欠款」都用普通 GET 参数表达，
+    # 与客户管理页同构（`sort` + `order`），没有 JS 也能用。
+    #   sort  : "balance"（默认，按当前余额）/ "name"（按客户名）
+    #   order : "desc" / "asc"；默认「欠款多的在前」= balance desc
+    #   debt_only=1 : 只留正数余额（对方欠我）
+    sort = request.args.get("sort", "").strip()
+    order = request.args.get("order", "").strip()
+    debt_only = request.args.get("debt_only", "").strip() == "1"
+    if sort not in ("balance", "name"):
+        sort = "balance"
+    if order not in ("asc", "desc"):
+        order = "desc" if sort == "balance" else "asc"
     with get_db() as conn:
         customers = conn.execute("SELECT * FROM customers WHERE deleted_at IS NULL ORDER BY name").fetchall()
-        balance_rows = conn.execute(
-            """
-            SELECT
-                c.id,
-                COALESCE(c.opening_balance_cents, 0)
-                + COALESCE(o.order_total, 0)
-                + COALESCE(a.adjustment_total, 0)
-                - COALESCE(p.payment_total, 0)
-                - COALESCE(po.purchase_total, 0)
-                + COALESCE(pr.purchase_return_total, 0) AS balance_cents
-            FROM customers c
-            LEFT JOIN (
-                SELECT customer_id, SUM(total_amount_cents) AS order_total
-                FROM orders
-                WHERE status IN ('saved','printed') AND deleted_at IS NULL
-                GROUP BY customer_id
-            ) o ON o.customer_id = c.id
-            LEFT JOIN (
-                SELECT customer_id, SUM(amount_cents) AS payment_total
-                FROM payments
-                WHERE status='active'
-                GROUP BY customer_id
-            ) p ON p.customer_id = c.id
-            LEFT JOIN (
-                SELECT customer_id, SUM(amount_cents) AS adjustment_total
-                FROM adjustments
-                WHERE status='active'
-                GROUP BY customer_id
-            ) a ON a.customer_id = c.id
-            LEFT JOIN (
-                SELECT customer_id, SUM(total_amount_cents) AS purchase_total
-                FROM purchase_orders
-                WHERE status='saved' AND deleted_at IS NULL
-                GROUP BY customer_id
-            ) po ON po.customer_id = c.id
-            LEFT JOIN (
-                SELECT customer_id, SUM(total_amount_cents) AS purchase_return_total
-                FROM purchase_return_orders
-                WHERE status='saved' AND deleted_at IS NULL
-                GROUP BY customer_id
-            ) pr ON pr.customer_id = c.id
-            WHERE c.deleted_at IS NULL
-            """
-        ).fetchall()
-        balances = {row["id"]: int(row["balance_cents"] or 0) for row in balance_rows}
+        # 余额口径走账户服务（与账款流水 #currentBalance 同一个加减法），页面不再自带 SQL。
+        balances = customer_balance_map(conn)
         selected_row = None
         if customer_id:
             selected_row = conn.execute(
                 "SELECT * FROM customers WHERE id=? AND deleted_at IS NULL",
                 (customer_id,),
             ).fetchone()
+
+    # 页头「应收合计」= 正数余额求和 + 欠款家数（负数余额=我欠对方，不进应收）。
+    receivable_total_cents = sum(value for value in balances.values() if value > 0)
+    debtor_count = sum(1 for value in balances.values() if value > 0)
+
+    balance_rows = [
+        {"id": int(customer["id"]), "name": customer["name"], "balance_cents": balances.get(int(customer["id"]), 0)}
+        for customer in customers
+    ]
+    if debt_only:
+        balance_rows = [row for row in balance_rows if row["balance_cents"] > 0]
+    if sort == "name":
+        balance_rows.sort(key=lambda row: (row["name"] or "", row["id"]), reverse=order == "desc")
+    else:
+        balance_rows.sort(key=lambda row: (row["balance_cents"], row["name"] or "", row["id"]), reverse=order == "desc")
+
+    # 表头点击一次即翻转方向：默认（欠款多的在前）→ 欠款少的在前。
+    balance_sort_url = url_for(
+        "accounts.accounts",
+        sort=sort,
+        order=("asc" if order == "desc" else "desc") if sort == "balance" else order,
+        debt_only=1 if debt_only else None,
+    )
 
     ledger = None
     selected_customer = None
@@ -128,10 +123,21 @@ def accounts():
             export_params["type"] = type_filter
         ledger_export_url = url_for("accounts.export_ledger_excel", **export_params)
 
+    notice = _ledger_notice(customer_id, start_date, end_date, ledger)
+
     return render_template(
         "accounts/index.html",
         customers=customers,
         balances=balances,
+        balance_rows=balance_rows,
+        balance_sort_url=balance_sort_url,
+        balance_sort=sort,
+        balance_order=order,
+        debt_only=debt_only,
+        receivable_total_cents=receivable_total_cents,
+        debtor_count=debtor_count,
+        notice=notice,
+        today=date.today().isoformat(),
         selected_customer=selected_customer,
         ledger=ledger,
         customer_query=customer_query,
@@ -142,6 +148,61 @@ def accounts():
         ledger_export_url=ledger_export_url,
         cents_to_yuan=cents_to_yuan,
     )
+
+
+def _ledger_notice(customer_id, start_date: str, end_date: str, ledger: dict | None) -> dict | None:
+    """保存/作废之后的可见回执（2026-12-07，B7 + C9）：写进了库就要看得见。
+
+    选这条路（把结果 id 放进重定向 query）而不是 flash 消息：本项目的页面刷新走
+    `data-inplace` 局部替换，没有任何 flash/会话提示通道，query 参数是唯一
+    「无 JS 也能显示」的载体；同时也让用户可以直接收藏/回看这一条。
+    B7 的关键不是「有个成功提示」，而是「这笔不在当前筛选区间时要说清」——
+    否则老板娘会以为没保存成功，再录一遍 = 重复收款。
+    """
+    if ledger is None or not customer_id:
+        return None
+    saved_id = request.args.get("payment_saved", type=int)
+    voided_id = request.args.get("payment_voided", type=int)
+    payment = None
+    with get_db() as conn:
+        if saved_id:
+            payment = conn.execute(
+                "SELECT id, amount_cents, payment_date, status FROM payments WHERE id=? AND customer_id=?",
+                (saved_id, customer_id),
+            ).fetchone()
+        elif voided_id:
+            payment = conn.execute(
+                "SELECT id, amount_cents, payment_date, status FROM payments WHERE id=? AND customer_id=?",
+                (voided_id, customer_id),
+            ).fetchone()
+    if payment is None:
+        return None
+    payment_date = payment["payment_date"] or ""
+    in_range = (
+        (not start_date or payment_date >= start_date)
+        and (not end_date or payment_date <= end_date)
+    )
+    return {
+        "kind": "void" if voided_id else "saved",
+        "amount_cents": int(payment["amount_cents"] or 0),
+        "date": payment_date,
+        "in_range": in_range,
+        "range_label": _range_label(start_date, end_date),
+        # 不在当前区间 → 给一条直达「全部日期」的链接（用户点一下就能看见那一笔）。
+        "all_dates_url": url_for("accounts.accounts", customer_id=customer_id) if not in_range else "",
+        "current_balance_cents": int(ledger["current_balance_cents"]),
+        "customer_name": ledger["customer"].get("name") or "",
+    }
+
+
+def _range_label(start_date: str, end_date: str) -> str:
+    if start_date and end_date:
+        return f"{start_date} 至 {end_date}"
+    if start_date:
+        return f"{start_date} 起"
+    if end_date:
+        return f"截至 {end_date}"
+    return "全部日期"
 
 
 @accounts_bp.get("/export.xlsx")
@@ -195,7 +256,7 @@ def summary_pdf():
     return send_pdf_for_preview(path, "客户货款汇总表.pdf", "客户货款汇总表")
 
 
-def _redirect_to_ledger(customer_id: int | None = None):
+def _redirect_to_ledger(customer_id: int | None = None, *, notice: dict | None = None):
     customer_id = customer_id or request.form.get("customer_id", type=int)
     params = {}
     if customer_id:
@@ -204,6 +265,9 @@ def _redirect_to_ledger(customer_id: int | None = None):
         value = request.form.get(key, "").strip()
         if value:
             params[key] = value
+    # 回执参数放最后：GET 端按 id 复查「这笔到底在不在当前区间」（B7）。
+    for key, value in (notice or {}).items():
+        params[key] = value
     return redirect(url_for("accounts.accounts", **params))
 
 
@@ -213,7 +277,7 @@ def void_payment(payment_id: int):
         void_payment_record(payment_id, request.form.get("reason", ""))
     except ValueError as error:
         return error_response(str(error), title="收款记录未能作废", back_url=url_for("accounts.accounts"))
-    return _redirect_to_ledger()
+    return _redirect_to_ledger(notice={"payment_voided": payment_id})
 
 
 @accounts_bp.get("/api/ledger_items")
@@ -258,12 +322,25 @@ def payment():
         return error_response("收款金额不是有效数字，请填写例如 500.00 的金额。", title="未能登记收款", back_url=back_url)
     if amount_cents <= 0:
         return error_response("收款金额必须大于 0。", title="未能登记收款", back_url=back_url)
+    # B6：收款日期由用户填（默认今天，可补录上周的转账）；备注可选，落库进 payments.notes，
+    # 流水摘要优先显示备注。日期非法直接报错，不静默改回今天（否则账期又错了）。
+    payment_date = (request.form.get("payment_date") or "").strip() or date.today().isoformat()
     try:
-        add_payment(customer_id, amount_cents, method=request.form.get("method", "现金"), notes=request.form.get("notes", ""))
+        date.fromisoformat(payment_date)
+    except ValueError:
+        return error_response("收款日期格式无效，请填写 2026-10-31 这样的日期。", title="未能登记收款", back_url=back_url)
+    try:
+        payment_id = add_payment(
+            customer_id,
+            amount_cents,
+            payment_date=payment_date,
+            method=request.form.get("method", "现金"),
+            notes=(request.form.get("notes") or "").strip(),
+        )
     except (ValueError, sqlite3.IntegrityError) as error:
         return error_response(str(error) if isinstance(error, ValueError) else "收款金额不合法或客户不存在。",
                               title="未能登记收款", back_url=back_url)
-    return _redirect_to_ledger(customer_id)
+    return _redirect_to_ledger(customer_id, notice={"payment_saved": payment_id})
 
 
 @accounts_bp.post("/adjustment")
@@ -451,6 +528,42 @@ def _reconciliation_pdf_filename(snapshot: dict) -> str:
     return f"{base}.pdf"
 
 
+def _reconciliation_pdf_ascii_filename(snapshot: dict) -> str:
+    """`Content-Disposition` 的 ASCII 兜底名（2026-12-07，C3）。
+
+    浏览器/下载器不认 `filename*=UTF-8''` 时只能用 `filename=`，而 Werkzeug 的自动兜底
+    是把中文整段剥空 —— 实测 `_2026-06-012026-10-31_.pdf`（客户名消失、两个日期粘成
+    一串）。这里给一个真正能读的英文名：`duizhangdan_2026-06-01_2026-10-31.pdf`。
+    """
+    start = str(snapshot.get("start_date") or "").strip()
+    end = str(snapshot.get("end_date") or "").strip()
+    if start and end:
+        period = start if start == end else f"{start}_{end}"
+    elif start:
+        period = f"from_{start}"
+    elif end:
+        period = f"until_{end}"
+    else:
+        period = "all"
+    period = re.sub(r"[^0-9A-Za-z_.-]", "", period) or "all"
+    return f"duizhangdan_{period}.pdf"
+
+
+def _apply_pdf_filenames(response, ascii_name: str, display_name: str):
+    """把 `filename=`（纯 ASCII 兜底）与 `filename*=UTF-8''`（中文名）都写对。
+
+    只在响应确实带 Content-Disposition（即真的在发 PDF）时动手；桌面预览页是 HTML，
+    没有这个头，直接返回。前置的 inline/attachment 沿用 Werkzeug 原来的取值。
+    """
+    disposition = response.headers.get("Content-Disposition")
+    if not disposition:
+        return response
+    kind = disposition.split(";", 1)[0].strip() or "inline"
+    quoted = quote(display_name, safe="")
+    response.headers["Content-Disposition"] = f'{kind}; filename="{ascii_name}"; filename*=UTF-8\'\'{quoted}'
+    return response
+
+
 @accounts_bp.get("/reconciliation/pdf/<int:snapshot_id>")
 def reconciliation_pdf(snapshot_id: int):
     if wants_desktop_preview():
@@ -469,4 +582,7 @@ def reconciliation_pdf(snapshot_id: int):
         return not_found(str(exc), title="对账查询不存在", back_url=url_for("accounts.reconciliation"))
     except ValueError as exc:
         return error_response(str(exc), title="对账单未能生成", back_url=url_for("accounts.reconciliation"))
-    return send_pdf_for_preview(path, _reconciliation_pdf_filename(get_reconciliation_snapshot(snapshot_id)), "往来对账单")
+    snapshot = get_reconciliation_snapshot(snapshot_id)
+    display_name = _reconciliation_pdf_filename(snapshot)
+    response = send_pdf_for_preview(path, display_name, "往来对账单")
+    return _apply_pdf_filenames(response, _reconciliation_pdf_ascii_filename(snapshot), display_name)
