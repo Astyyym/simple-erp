@@ -84,6 +84,21 @@ HTTP 状态码、落库核对与 PDF 文本抽取（模型无法读图，未用�
 `dist/simple-erp-setup-v4.9.7.exe`（per-user）、交付 ZIP `dist/simple-erp-windows-v4.9.7.zip`
 （不含演示数据）。安卓 APK 不变，仍是 `1.4.15`。
 
+### 发布记录（2026-12-08）
+
+- Release：<https://github.com/Astyyym/simple-erp/releases/tag/v4.9.7>（tag `v4.9.7` → `97ee253`）
+- 资产 SHA256（与 GitHub 资产 digest 逐条核对一致）：
+
+  ```
+  f177939abde107efe78e3f21feff60cb585d21ea053fa505e08ff05133ee96ff  simple-erp-setup-v4.9.7.exe
+  c138202db562b1baee7a158cb9648ca9b6c28a778be9b88820f6fd00d6fa8c59  simple-erp-windows-v4.9.7.zip
+  d4e3f705fee38e97b6c168500ec48064b7353ba0438619a4ef4738e877d449bf  simple-erp-mobile-v1.4.15.apk
+  ```
+
+- 实跑核验：打包脚本 `[0/5]` 闸门 **1312 passed**；绿色版二进制启动后 `/health` 返回
+  `version: v4.9.7`、`data_root=…\\demo_data`、`database: ok`；
+  演示数据 **200 条**（销售/退货 125 + 拿货 45 + 退拿货 30）；ZIP 693 个条目、`demo_data` 命中 **0**。
+
 ## v4.9.6 - 开单数量留空 + 关窗提醒一次点击就生效（2026-11-25）
 
 > 桌面端 `v4.9.5` → **`v4.9.6`**；安卓端不变（`1.4.15`）；
