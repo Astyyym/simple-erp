@@ -972,6 +972,76 @@ def add_payment(customer_id: int, amount_cents: int, payment_date: str | None = 
     return payment_id
 
 
+# 收款方式（2026-12-09）：门店真实收款是「现金 500 + 微信 200」这种混付，而 payments
+# 一行就是一笔收款、没有方式拆分列。**不加表、不改 schema**：一次提交填多行
+# 「方式 + 金额」，每行建一条 payments 记录 —— 台账里就是多行，客户/日期/备注相同，
+# 方式各写各的，金额相加 = 本次合计；作废仍然按条走（只恢复那一条）。
+PAYMENT_METHOD_DEFAULT = "现金"
+# 方式是可自由输入的文本（门店会冒出「微信-老板娘」「赊销转结」这类自造词），
+# 但口袋一样长的输入不做限制就会在台账「单号 / 方式」列里撑爆版面。
+PAYMENT_METHOD_MAX_LENGTH = 20
+# 一次收款合计的硬上限，与开单侧 `MAX_LINE_AMOUNT_CENTS`（1e11 分）同一口径：
+# 门店一次收款不可能到十亿，多按几个 9 却会直接改写应收账款余额。
+MAX_PAYMENT_TOTAL_CENTS = 100_000_000_000
+
+
+def normalize_payment_method(method: str | None) -> str:
+    """方式空白 → 默认「现金」（旧表单/旧脚本可能根本不传 method）。"""
+    return (method or "").strip() or PAYMENT_METHOD_DEFAULT
+
+
+def add_payments(
+    customer_id: int,
+    entries: Iterable[tuple[str | None, int]],
+    payment_date: str | None = None,
+    notes: str = "",
+) -> list[int]:
+    """一次收款可拆多种方式：每行一条 payments 记录，共用客户/日期/备注。
+
+    `entries` 是 `(方式, 金额分)` 序列，顺序即表单行序（报错按 1 起的行号说话）。
+    整批在**一个事务**里落库：任何一行不合法都不会留下半批脏数据。
+    单行调用与老的 `add_payment` 落库结果一致（老接口保留，手机端/脚本仍在用）。
+    """
+    payment_date = payment_date or date.today().isoformat()
+    notes = (notes or "").strip()
+    prepared: list[tuple[str, int]] = []
+    for index, entry in enumerate(entries, start=1):
+        method, amount_cents = entry
+        method_text = normalize_payment_method(method)
+        if len(method_text) > PAYMENT_METHOD_MAX_LENGTH:
+            raise ValueError(
+                f"第 {index} 行收款方式最多 {PAYMENT_METHOD_MAX_LENGTH} 个字"
+                f"（当前 {len(method_text)} 个字），请删掉多余的字后重试"
+            )
+        if isinstance(amount_cents, bool) or not isinstance(amount_cents, int):
+            raise ValueError(f"第 {index} 行收款金额不是有效数字，请填写例如 500.00 的金额。")
+        if amount_cents <= 0:
+            raise ValueError(f"第 {index} 行收款金额必须大于 0（当前 {cents_to_yuan(amount_cents)} 元）。")
+        prepared.append((method_text, amount_cents))
+    if not prepared:
+        raise ValueError("请至少填写一行收款方式与金额。")
+    total_cents = sum(amount_cents for _, amount_cents in prepared)
+    if total_cents > MAX_PAYMENT_TOTAL_CENTS:
+        raise ValueError(
+            f"本次收款合计最多 {cents_to_yuan(MAX_PAYMENT_TOTAL_CENTS)} 元，"
+            "请拆成几笔分别登记。"
+        )
+    single = len(prepared) == 1
+    payment_ids: list[int] = []
+    with get_db() as conn:
+        for method_text, amount_cents in prepared:
+            cur = conn.execute(
+                "INSERT INTO payments(customer_id, amount_cents, payment_date, method, notes) VALUES (?, ?, ?, ?, ?)",
+                (customer_id, amount_cents, payment_date, method_text, notes),
+            )
+            payment_id = int(cur.lastrowid)
+            payment_ids.append(payment_id)
+            # 单行沿用旧摘要，多行补上各自方式：审计里能看出这 700 元是怎么拆的。
+            summary = f"收款 {amount_cents} 分" if single else f"收款 {amount_cents} 分（{method_text}）"
+            log_action("add_payment", "payment", payment_id, summary, conn=conn)
+    return payment_ids
+
+
 def void_payment(payment_id: int, reason: str) -> None:
     reason = (reason or "").strip()
     if not reason:

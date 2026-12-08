@@ -1,6 +1,35 @@
 {% extends "base.html" %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static', filename='analytics-v4.css') }}?v=5">
+{#
+  常用区间预设 + 两个净额注解的样式（2026-12-08）。
+  必须放在 {% if result %} 之外：查询报错时筛选卡照常渲染，预设按钮也得有样子。
+  尺寸与「按日到日」那排模式按钮同一套（.filter-mode-options .btn：34px / 13px），
+  两排并排时不至于一高一矮。选中态复用 .btn-primary 填充色，不只换个淡底 ——
+  淡底在浅色主题里和 .btn-outline-secondary 几乎一样，用户看不出「现在选的是哪个」。
+*#}
+<style>
+.erp-analytics .analytics-range-presets{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.erp-analytics .analytics-range-presets-cap{color:var(--erp-muted);font-size:12px;white-space:nowrap}
+.erp-analytics .analytics-range-presets .btn{white-space:nowrap;min-height:34px;padding:4px 12px;font-size:13px}
+/*
+  窄档（2026-12-08 实测）：1024（用户定的最窄窗口）与 1280 下，时间块加上这排预设后
+  最大内容宽约 912px > 卡片可用宽（847 / 895），而 .filter-field-composite 是
+  `flex:0 0 auto`（不收缩）→ 整排被挤出卡片，卡片出现横向滚动条（实测 1280 溢出 18px、
+  1024 溢出 66px）。这里让时间块可以收缩到行宽，再让预设组独占一行并在组内换行。
+  只在 ≤1413 生效：1440 档一行放得下（实测这四个按钮右边缘 1237 < 卡右 1380）。
+*/
+@media(max-width:1413px){
+  .erp-analytics .filter-field-composite{flex:0 1 auto;min-width:0}
+  .erp-analytics .analytics-range-presets{flex:1 1 100%}
+}
+.erp-analytics .analytics-range-presets .btn.is-active{cursor:default}
+.erp-analytics .analytics-range-presets .btn.is-active:hover{background:var(--erp-btn-primary-hover);border-color:var(--erp-btn-primary-hover)}
+/* 两个净额的口径注解：读作卡片正文的补充，不与 .flow-meta 抢同一行。 */
+.erp-analytics .analytics-net-formula{margin:6px 0 0;font-size:11px;line-height:1.5}
+.erp-analytics .analytics-net-gap{margin:8px 0 0;font-size:12px}
+.erp-analytics .analytics-trend-hint{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px;font-size:12px}
+</style>
 <section class="erp-analytics" data-scope-url="{{ view_url() }}">
 
 <div class="analytics-head">
@@ -43,6 +72,15 @@
           <div class="filter-field-date" data-mode="year" {% if date_mode != 'year' %}hidden{% endif %}>
             <div><input id="analyticsYear" class="form-control" type="number" name="year" min="1" max="9999" value="{{ year_value }}" aria-label="年份" placeholder="年份"></div>
           </div>
+        </div>
+        {# 常用区间（2026-12-08）：四个按钮 = 四条「按日到日」链接，带 start_date / end_date。
+           点一下就换区间，不需要再按「查询」；客户 / 商品 / 订单类型 / 指标由 preset_url 原样带走，
+           所以这排链接本身就是完整筛选快照，而不是把当前条件丢掉的重置。 #}
+        <div class="analytics-range-presets" role="group" aria-label="常用区间">
+          <span class="analytics-range-presets-cap">常用区间</span>
+          {% for preset in range_presets %}
+          <a class="btn btn-sm {{ 'btn-primary is-active' if preset.active else 'btn-outline-secondary' }}" data-range-preset="{{ preset.key }}" data-start-date="{{ preset.start_date }}" data-end-date="{{ preset.end_date }}" href="{{ preset.url }}"{% if preset.active %} aria-current="true" title="当前区间 {{ preset.start_date }} 至 {{ preset.end_date }}"{% else %} title="{{ preset.start_date }} 至 {{ preset.end_date }}"{% endif %}>{{ preset.label }}</a>
+          {% endfor %}
         </div>
       </div>
     </div>
@@ -138,9 +176,18 @@
     <div class="analytics-card"><div class="label">退货金额</div><div class="value negative">−¥{{ cents_to_yuan(result['summary']['returns_amount_cents']) }}</div><div class="flow-meta">{{ flow['return_count'] }} 张退货单</div></div>
     <div class="analytics-card"><div class="label">拿货金额</div><div class="value">¥{{ cents_to_yuan(flow['purchase_amount_cents']) }}</div><div class="flow-meta">{{ flow['purchase_count'] }} 张拿货单</div></div>
     <div class="analytics-card"><div class="label">退拿货金额</div><div class="value">¥{{ cents_to_yuan(flow['purchase_return_amount_cents']) }}</div><div class="flow-meta">{{ flow['purchase_return_count'] }} 张退拿货单</div></div>
-    <div class="analytics-card analytics-card-net"><div class="label">净销售额</div><div class="value">¥{{ cents_to_yuan(result['summary']['net_sales_amount_cents']) }}</div><div class="flow-meta">销售 − 退货</div></div>
-    <div class="analytics-card analytics-card-net"><div class="label">流水净额</div><div class="value {% if flow['net_flow_cents'] < 0 %}negative{% endif %}">¥{{ cents_to_yuan(flow['net_flow_cents']) }}</div><div class="flow-meta">销售 + / 退货 − / 拿货 − / 退拿货 +</div></div>
+    {# 口径注解（2026-12-08 评审遗留项）：两个净额并排但没一句话说清差别，各给一行行列式。
+       刻意**不带 data-ui-hint**：那是「界面说明文字」总开关管的（用户当前配置就是关闭），
+       关掉后这句注解跟着消失，评审遗留项等于没修。注解是卡片正文，与 .flow-meta 同级待遇。 #}
+    <div class="analytics-card analytics-card-net"><div class="label">净销售额</div><div class="value">¥{{ cents_to_yuan(result['summary']['net_sales_amount_cents']) }}</div><div class="flow-meta">销售 − 退货</div><div class="help analytics-net-formula" id="netSalesFormula">= 销售 − 退货（只算销售/退货两类）</div></div>
+    <div class="analytics-card analytics-card-net"><div class="label">流水净额</div><div class="value {% if flow['net_flow_cents'] < 0 %}negative{% endif %}">¥{{ cents_to_yuan(flow['net_flow_cents']) }}</div><div class="flow-meta">销售 + / 退货 − / 拿货 − / 退拿货 +</div><div class="help analytics-net-formula" id="netFlowFormula">= 四类相抵：销售 + 退拿货 − 退货 − 拿货（含拿货，所以和净销售额不同）</div></div>
   </div>
+  {# 两者数值不同时把差算出来（数字全部取自既有字段：flow['net_sales_gap_cents'] 与
+     flow['purchase_net_cents'] 只是核对用的派生值，口径未变）。相差取绝对值 + 负号前缀，
+     与「退货金额」卡的 −¥ 写法一致；相等时不渲染这行，避免多一句没用的话。 #}
+  {% if flow['net_sales_gap_cents'] %}
+  <p class="help analytics-net-gap" id="netAmountsGap">两者相差 {% if flow['net_sales_gap_cents'] < 0 %}−{% endif %}¥{{ cents_to_yuan(flow['net_sales_gap_cents']|abs) }}，差额来自拿货/退拿货 {% if flow['purchase_net_cents'] < 0 %}−{% endif %}¥{{ cents_to_yuan(flow['purchase_net_cents']|abs) }}。{% if flow['net_sales_gap_cents'] != flow['purchase_net_cents'] %}另有 {% if flow['net_sales_gap_cents'] < flow['purchase_net_cents'] %}−{% endif %}¥{{ cents_to_yuan((flow['net_sales_gap_cents'] - flow['purchase_net_cents'])|abs) }} 与退货单据在流水里的计入方式有关。{% endif %}</p>
+  {% endif %}
 </section>
 {% macro view_fields(tab) %}{% for key,value in filters.items() %}{% if key == 'document_types' %}{% for item in value %}<input type="hidden" name="document_type" value="{{item}}">{% endfor %}{% elif key != 'metric' %}<input type="hidden" name="{{key}}" value="{{value if value is not none else ''}}">{% endif %}{% endfor %}<input type="hidden" name="tab" value="{{tab}}"><input type="hidden" name="date_mode" value="{{date_mode}}"><input type="hidden" name="year" value="{{year_value}}"><input type="hidden" name="start_month_raw" value="{{ '%04d-%02d'|format(start_year_value, start_month_value) }}"><input type="hidden" name="end_month_raw" value="{{ '%04d-%02d'|format(end_year_value, end_month_value) }}">{% endmacro %}
 {# v15（2026-10-16）：成本诊断页签、成本覆盖/构成图与环形宏随成本链整体删除——本页只剩热力图与产品排行两个页签。 #}
@@ -198,6 +245,11 @@
     </article>
     <article class="ranking-card" aria-label="月度趋势">
       <h3>月度趋势（按净销售额）</h3>
+      {# 评审遗留项（2026-12-08）：默认区间是「本月 1 日 → 今天」，月初打开时趋势只有 1 根柱。
+         不悄悄替用户改区间（默认口径不变），只在只有 1 个月时给一句提示 + 一个真按钮。 #}
+      {% if view.single_month_scope %}
+      <p class="help analytics-trend-hint" id="monthlyTrendHint">当前区间只有 1 个月，趋势看不出变化 —— 试试<a class="btn btn-sm btn-outline-primary" data-range-preset="last_6_months" href="{{ half_year_url }}">近半年</a>。</p>
+      {% endif %}
       <div class="rank-columns" role="list">
         {% for row in view.monthly_bars %}
         <div class="rank-column {{'negative' if row.is_negative else ''}}" role="listitem">

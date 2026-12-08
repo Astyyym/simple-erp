@@ -8,7 +8,7 @@ import sqlite3
 
 from erp.db import get_db
 from erp.services.accounting import (
-    add_payment,
+    add_payments,
     add_adjustment,
     customer_balance_map,
     get_customer_account_ledger,
@@ -71,6 +71,15 @@ def accounts():
         customers = conn.execute("SELECT * FROM customers WHERE deleted_at IS NULL ORDER BY name").fetchall()
         # 余额口径走账户服务（与账款流水 #currentBalance 同一个加减法），页面不再自带 SQL。
         balances = customer_balance_map(conn)
+        # 收款方式的候选项（2026-12-09）：方式仍是自由文本，但已有方式要能点选 ——
+        # 门店里「微信」「微信-老板娘」这类自造词一旦写歪，台账统计就分裂了。
+        # 口径就是历史真实用过的值（DISTINCT，排除空白），不另建方式字典表。
+        payment_methods = [
+            row["method"]
+            for row in conn.execute(
+                "SELECT DISTINCT method FROM payments WHERE COALESCE(TRIM(method), '') <> '' ORDER BY method"
+            )
+        ]
         selected_row = None
         if customer_id:
             selected_row = conn.execute(
@@ -146,6 +155,7 @@ def accounts():
         end_date=end_date,
         type_filter=type_filter,
         ledger_export_url=ledger_export_url,
+        payment_methods=payment_methods,
         cents_to_yuan=cents_to_yuan,
     )
 
@@ -163,18 +173,31 @@ def _ledger_notice(customer_id, start_date: str, end_date: str, ledger: dict | N
         return None
     saved_id = request.args.get("payment_saved", type=int)
     voided_id = request.args.get("payment_voided", type=int)
+    # 多方式收款一次落了 N 条（`payment_saved_ids=12,13`）：回执说整批合计与条数，
+    # 单条通道（老书签/旧脚本只带 `payment_saved`）保持原样。
+    saved_ids = [
+        int(value) for value in (request.args.get("payment_saved_ids") or "").split(",")
+        if value.strip().isdigit()
+    ] or ([saved_id] if saved_id else [])
     payment = None
+    batch_count = 0
+    batch_total_cents = 0
     with get_db() as conn:
-        if saved_id:
-            payment = conn.execute(
-                "SELECT id, amount_cents, payment_date, status FROM payments WHERE id=? AND customer_id=?",
-                (saved_id, customer_id),
-            ).fetchone()
-        elif voided_id:
+        if voided_id:
             payment = conn.execute(
                 "SELECT id, amount_cents, payment_date, status FROM payments WHERE id=? AND customer_id=?",
                 (voided_id, customer_id),
             ).fetchone()
+        elif saved_ids:
+            placeholders = ",".join("?" for _ in saved_ids)
+            rows = conn.execute(
+                f"SELECT id, amount_cents, payment_date, status FROM payments WHERE customer_id=? AND id IN ({placeholders})",
+                (customer_id, *saved_ids),
+            ).fetchall()
+            if rows:
+                payment = rows[0]
+                batch_count = len(rows)
+                batch_total_cents = sum(int(row["amount_cents"] or 0) for row in rows)
     if payment is None:
         return None
     payment_date = payment["payment_date"] or ""
@@ -184,7 +207,8 @@ def _ledger_notice(customer_id, start_date: str, end_date: str, ledger: dict | N
     )
     return {
         "kind": "void" if voided_id else "saved",
-        "amount_cents": int(payment["amount_cents"] or 0),
+        "amount_cents": batch_total_cents if batch_count > 1 else int(payment["amount_cents"] or 0),
+        "count": batch_count,
         "date": payment_date,
         "in_range": in_range,
         "range_label": _range_label(start_date, end_date),
@@ -316,12 +340,26 @@ def payment():
         customer_id = int(request.form["customer_id"])
     except (KeyError, TypeError, ValueError):
         return error_response("请先选择客户，再登记收款。", title="未能登记收款", back_url=back_url)
-    try:
-        amount_cents = yuan_to_cents(request.form["amount"])
-    except (KeyError, InvalidOperation, TypeError, ValueError):
-        return error_response("收款金额不是有效数字，请填写例如 500.00 的金额。", title="未能登记收款", back_url=back_url)
-    if amount_cents <= 0:
-        return error_response("收款金额必须大于 0。", title="未能登记收款", back_url=back_url)
+    # 多方式收款（2026-12-09）：表单里 `method` / `amount` 是**可以重复的字段**，
+    # 一行一对，按 DOM 顺序成对出现（老表单只有一个 amount，照样走这条通道）。
+    # 金额逐行解析并按 1 起的行号报错，用户不用猜是哪一行填错了。
+    amounts = request.form.getlist("amount")
+    methods = request.form.getlist("method")
+    if not amounts:
+        return error_response("请填写收款金额，例如 500.00。", title="未能登记收款", back_url=back_url)
+    entries: list[tuple[str, int]] = []
+    for index, raw_amount in enumerate(amounts, start=1):
+        try:
+            amount_cents = yuan_to_cents(raw_amount)
+        except (InvalidOperation, TypeError, ValueError):
+            return error_response(
+                f"第 {index} 行收款金额不是有效数字，请填写例如 500.00 的金额。",
+                title="未能登记收款",
+                back_url=back_url,
+            )
+        # 方式留空 → 服务端补默认「现金」（旧脚本只有 amount 一个字段也没有方式）。
+        method = methods[index - 1] if index - 1 < len(methods) else ""
+        entries.append((method, amount_cents))
     # B6：收款日期由用户填（默认今天，可补录上周的转账）；备注可选，落库进 payments.notes，
     # 流水摘要优先显示备注。日期非法直接报错，不静默改回今天（否则账期又错了）。
     payment_date = (request.form.get("payment_date") or "").strip() or date.today().isoformat()
@@ -330,17 +368,20 @@ def payment():
     except ValueError:
         return error_response("收款日期格式无效，请填写 2026-10-31 这样的日期。", title="未能登记收款", back_url=back_url)
     try:
-        payment_id = add_payment(
+        payment_ids = add_payments(
             customer_id,
-            amount_cents,
+            entries,
             payment_date=payment_date,
-            method=request.form.get("method", "现金"),
             notes=(request.form.get("notes") or "").strip(),
         )
     except (ValueError, sqlite3.IntegrityError) as error:
         return error_response(str(error) if isinstance(error, ValueError) else "收款金额不合法或客户不存在。",
                               title="未能登记收款", back_url=back_url)
-    return _redirect_to_ledger(customer_id, notice={"payment_saved": payment_id})
+    notice: dict = {"payment_saved": payment_ids[0]}
+    if len(payment_ids) > 1:
+        # 回执要说清「这 700 元是分几条记的」，金额取整批合计。
+        notice["payment_saved_ids"] = ",".join(str(payment_id) for payment_id in payment_ids)
+    return _redirect_to_ledger(customer_id, notice=notice)
 
 
 @accounts_bp.post("/adjustment")

@@ -1016,9 +1016,18 @@ def _new_order_form(order_type: str):
         products = conn.execute("SELECT * FROM products WHERE deleted_at IS NULL ORDER BY usage_count DESC, name").fetchall()
         order_no = next_order_no(conn, today)
         today_history = _today_history(conn, today)
+        # 客户详情页的「去开单」带 ?customer_id=N：直接把这台客户带进开单页，
+        # 省掉"再选一次人"这一步（不传就照旧留空）。只认活的客户。
+        prefill_customer = None
+        prefill_id = (request.args.get("customer_id") or "").strip()
+        if prefill_id.isdigit():
+            prefill_customer = conn.execute(
+                "SELECT id, name FROM customers WHERE id=? AND deleted_at IS NULL",
+                (int(prefill_id),),
+            ).fetchone()
     # 退货来源候选改由 `/orders/api/return_sources` 按需取（点击输入框即列最近单据），
     # 不再在页面渲染时一次性铺全量候选。
-    return render_template("orders/new.html", customers=customers, products=products, product_catalog=_product_catalog(products), today=today, order_no=order_no, request_key=uuid.uuid4().hex, order_type=order_type, today_history=today_history, cents_to_yuan=cents_to_yuan, unit_options=unit_options())
+    return render_template("orders/new.html", customers=customers, products=products, product_catalog=_product_catalog(products), today=today, order_no=order_no, request_key=uuid.uuid4().hex, order_type=order_type, today_history=today_history, cents_to_yuan=cents_to_yuan, unit_options=unit_options(), prefill_customer=prefill_customer)
 
 
 def _product_catalog(products) -> list[dict]:

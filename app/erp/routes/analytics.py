@@ -24,6 +24,38 @@ def _month_end(year: int, month: int) -> date:
     return date(year, month + 1, 1) - timedelta(days=1)
 
 
+# 查询行的「常用区间」预设（2026-12-08）：四个区间一键切换，只带 start_date / end_date
+# （沿用既有参数名），因此与「按日到日」模式同一条解析路径，其余筛选与展示态全部保留。
+RANGE_PRESETS = (
+    ("this_month", "本月"),
+    ("last_month", "上月"),
+    ("last_6_months", "近半年"),
+    ("this_year", "今年"),
+)
+
+
+def _preset_scope(key: str, today: date) -> tuple[date, date]:
+    """预设区间的起止日（两端都包含）。
+
+    「本月」与页面默认区间同口径（1 日 → 今天，不含未来日期）：默认打开时它就是
+    生效区间，所以高亮必须按同一天算出来才成立，否则一来页面就一个都不亮。
+    其余三项结束日同样取今天，避免把未来日期画进热力图。
+    """
+    if key == "this_month":
+        return today.replace(day=1), today
+    if key == "last_month":
+        last_day = today.replace(day=1) - timedelta(days=1)
+        return last_day.replace(day=1), last_day
+    if key == "last_6_months":
+        # 含本月在内往前数 6 个月（本月 + 过去 5 个月）。
+        year, month = today.year, today.month - 5
+        while month < 1:
+            month += 12
+            year -= 1
+        return date(year, month, 1), today
+    return date(today.year, 1, 1), today
+
+
 def _parse_year(value: str, default: int) -> int:
     try:
         year = int(str(value).strip())
@@ -188,7 +220,22 @@ def _analysis_presentation(result):
             "rank_key": rank_key, "rank_size": raw_size,
             "customer_bars": customer_bars, "customer_total": len(result.get("customer_rows", [])),
             "monthly_bars": monthly_bars, "monthly_count": len(result.get("monthly_trend", [])),
+            "single_month_scope": _scope_is_single_month(result),
             "quantity_comparable": quantity_comparable, "quantity_unit": quantity_unit}
+
+
+def _scope_is_single_month(result) -> bool:
+    """当前区间是否只覆盖 1 个月：只有 1 根趋势柱时，趋势图看不出变化。
+
+    判据取**实际生效**的范围（`heatmap` 逐日覆盖整个区间），而不是用户点了哪个按钮：
+    按年模式下 1 月选「今年」也只是一段单月区间，同样该提示。
+    """
+    days = [cell["date"] for cell in result["heatmap"]]
+    if days:
+        return days[0][:7] == days[-1][:7]
+    start_date, end_date = result["filters"]["start_date"], result["filters"]["end_date"]
+    return bool(start_date and end_date and start_date[:7] == end_date[:7])
+
 
 
 def _quantity_text(quantity_3dp, comparable: bool, unit: str) -> str:
@@ -296,6 +343,43 @@ def analytics_center():
         state = {**filters, **({key: view[key] for key in ("sort", "tab", "day", "rank_key", "rank_size")} if view else {})}
         state.update(updates)
         return url_for("analytics.analytics_center", **state)
+
+    def preset_url(start_text: str, end_text: str) -> str:
+        """常用区间链接：只带 start_date / end_date，其余筛选与展示态原样保留。
+
+        - 不带 `year` / `start_month_raw` / `end_month_raw`：预设一律走「按日到日」，
+          留着按月/按年的旧值只会让 URL 和隐藏域自相矛盾。
+        - 故意不带 `day`：换区间后旧日期必然越界，后端会判「所选日期不在当前筛选范围内」而 400。
+        - 订单类型必须用路由真正读取的参数名 `document_type`（单数、多值）：`filters` 里
+          叫 `document_types`，直接照搬会变成路由不认识的参数，筛选会被悄悄丢掉。
+        """
+        state = {key: value for key, value in filters.items()
+                 if key not in {"start_date", "end_date", "document_types"}}
+        state["document_type"] = list(filters.get("document_types") or [])
+        state["date_mode"] = "range"
+        state["start_date"] = start_text
+        state["end_date"] = end_text
+        if view:
+            state.update({key: view[key] for key in ("sort", "tab", "rank_key", "rank_size")})
+        return url_for("analytics.analytics_center", **state)
+
+    range_presets = []
+    for preset_key, preset_label in RANGE_PRESETS:
+        preset_start, preset_end = _preset_scope(preset_key, today)
+        start_text, end_text = preset_start.isoformat(), preset_end.isoformat()
+        range_presets.append({
+            "key": preset_key,
+            "label": preset_label,
+            "start_date": start_text,
+            "end_date": end_text,
+            # 高亮看「生效后的起止日」而不是用户点了哪个按钮：手输同样的日期也算命中。
+            "active": (date_mode == "range"
+                       and filters.get("start_date") == start_text
+                       and filters.get("end_date") == end_text),
+            "url": preset_url(start_text, end_text),
+        })
+    half_year_url = next(item["url"] for item in range_presets if item["key"] == "last_6_months")
+
     # 时间模式面板的回显值（按年/按月/按日各自一套）
     month_start_year, month_start_month = _parse_month_field(
         start_month_raw or year_raw,
@@ -317,6 +401,8 @@ def analytics_center():
         error=error,
         view=view,
         view_url=view_url,
+        range_presets=range_presets,
+        half_year_url=half_year_url,
         cents_to_yuan=cents_to_yuan,
         date_mode=date_mode,
         year_value=_parse_year(year_raw, today.year),

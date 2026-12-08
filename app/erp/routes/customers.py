@@ -3,11 +3,13 @@ from uuid import uuid4
 
 from flask import Blueprint, render_template, request, redirect, url_for, Response, jsonify
 from erp.db import get_db
+from erp.services import readonly_queries
 from erp.services.accounting import (
     CUSTOMER_NAME_MAX_LENGTH,
     CustomerNameConflict,
     create_customer,
     customer_name_conflict,
+    get_customer_account_ledger,
     normalize_customer_name,
 )
 from erp.services.master_data_import import (
@@ -31,6 +33,30 @@ from erp.utils.pinyin import name_like_pattern, name_match_clause, name_match_pa
 from erp.utils.backup import list_backups
 
 customers_bp = Blueprint("customers", __name__, url_prefix="/customers")
+
+CUSTOMER_NOT_FOUND_MESSAGE = "客户不存在，可能已被删除或从未存在。"
+# SQLite INTEGER 只有 64 位：超出这个范围的值不可能存在于库里。
+MAX_SQLITE_INTEGER = (1 << 63) - 1
+
+
+@customers_bp.before_request
+def _reject_out_of_range_customer_ids():
+    """超长客户 id 直接按「客户不存在」返回 404，不再 500。
+
+    `<int:customer_id>` 只要求「一串数字」，`/customers/999…9`（30 位）也能匹配进视图；
+    随后这个 Python 大整数绑进 SQLite 参数时抛 `OverflowError: Python int too large
+    to convert to SQLite INTEGER` → 500。与 `routes/orders.py` 的
+    `_reject_out_of_range_document_ids` 同一口径（那是单据侧，这里是客户侧）。
+    """
+    value = (request.view_args or {}).get("customer_id")
+    if isinstance(value, int) and not 1 <= value <= MAX_SQLITE_INTEGER:
+        return _customer_not_found()
+    return None
+
+
+def _customer_not_found():
+    """客户不存在（含已删除）：统一中文 404，回到客户列表，不给 500。"""
+    return not_found(CUSTOMER_NOT_FOUND_MESSAGE, back_url=url_for("customers.list_customers"))
 
 
 def _backup_hint() -> dict:
@@ -405,11 +431,126 @@ def create_customer_view():
     return redirect(url_for("customers.list_customers"))
 
 
+# ---------------------------------------------------------------------------
+# 客户详情（只读）—— `.alma/ux-review` B14/C11：客户列表点名字此前点不动，
+# 想知道「他拿过什么货、欠多少」只能去单据管理按客户名筛。
+# 只读页：不提供编辑/作废/删除入口，动作全部指向别的页面。
+# ---------------------------------------------------------------------------
+
+CUSTOMER_DETAIL_DOCUMENT_LIMIT = 5     # 「最近 5 张单据」
+CUSTOMER_DETAIL_PRICE_LIMIT = 20       # 专属价最多列 20 条，超出只报总数
+
+# 四类单据的标签口径与 `routes/orders.py:list_orders()` 一致（同一个中文词，不另造一套）。
+DOCUMENT_TYPE_LABELS = {"sale": "销售单", "return": "退货单", "purchase": "拿货单", "purchase_return": "退拿货单"}
+DOCUMENT_STATUS_LABELS = {"draft": "草稿", "saved": "正式保存", "printed": "已打印", "void": "已作废"}
+
+
+def _document_detail_url(order_type: str, document_id: int) -> str:
+    """单据的只读详情页地址（四类分属两张表、两个蓝图，写死路径迟早会漂）。"""
+    if order_type == "purchase":
+        return url_for("purchases.purchase_detail", purchase_id=document_id)
+    if order_type == "purchase_return":
+        return url_for("purchases.return_detail", return_id=document_id)
+    return url_for("orders.view_order", order_id=document_id)
+
+
+def _customer_recent_documents(conn, customer_id: int, limit: int = CUSTOMER_DETAIL_DOCUMENT_LIMIT) -> list[dict]:
+    """这个客户最近 N 张单据（销售/退货 + 拿货 + 退拿货，按业务日期倒序）。
+
+    表集合与 `_customer_document_count_map()` 同源（那页报「累计单据数」用的就是它），
+    所以「累计 3 张」与这里列出来的行不会各说各话。
+    排序只按 `business_date DESC, id DESC`，不掺类型名 —— 同一天里退货单不该被顶到
+    最新一张销售单前面（与桌面端单据列表、手机端同一约定）。
+    """
+    rows = conn.execute(
+        """
+        SELECT id, order_no, order_date AS business_date, order_type, total_amount_cents, status
+          FROM orders
+         WHERE customer_id=? AND deleted_at IS NULL
+        UNION ALL
+        SELECT id, order_no, business_date, 'purchase' AS order_type, total_amount_cents, status
+          FROM purchase_orders
+         WHERE customer_id=? AND deleted_at IS NULL
+        UNION ALL
+        SELECT id, order_no, business_date, 'purchase_return' AS order_type, total_amount_cents, status
+          FROM purchase_return_orders
+         WHERE customer_id=? AND deleted_at IS NULL
+         ORDER BY business_date DESC, id DESC
+         LIMIT ?
+        """,
+        (int(customer_id), int(customer_id), int(customer_id), max(int(limit), 1)),
+    ).fetchall()
+    return [
+        {
+            "id": int(row["id"]),
+            "order_no": row["order_no"],
+            "business_date": row["business_date"],
+            "order_type": row["order_type"],
+            "type_label": DOCUMENT_TYPE_LABELS.get(row["order_type"], row["order_type"]),
+            "status": row["status"],
+            "status_label": DOCUMENT_STATUS_LABELS.get(row["status"], row["status"]),
+            "status_is_void": row["status"] == "void",
+            # 单据金额在库里恒为正值，方向由类型表达（退货单/退拿货单 = 减欠款）。
+            "amount_cents": int(row["total_amount_cents"] or 0),
+            "detail_url": _document_detail_url(row["order_type"], int(row["id"])),
+        }
+        for row in rows
+    ]
+
+
+def _customer_price_count(conn, customer_id: int) -> int:
+    """这个客户一共有多少条专属价（页面只列前 N 条，总数要如实报）。
+
+    条件与 `readonly_queries.customer_price_list()` 同源：客户价表 + **未删除**的商品
+    （商品进回收站后，这条专属价也就不该再露出来）。
+    """
+    return int(conn.execute(
+        "SELECT COUNT(*) AS c FROM customer_prices cp"
+        " JOIN products p ON p.id = cp.product_id AND p.deleted_at IS NULL"
+        " WHERE cp.customer_id = ?",
+        (int(customer_id),),
+    ).fetchone()["c"])
+
+
+@customers_bp.get("/<int:customer_id>")
+def customer_detail(customer_id: int):
+    """客户只读详情页：档案 + 三个数字 + 最近 5 张单据 + 专属价。
+
+    余额与流水**不在这里另算一套加减法**：`get_customer_account_ledger()` 就是
+    账款页 `#currentBalance` 的实现，两边同源，同一个客户不会出现两个数。
+    """
+    with get_db() as conn:
+        customer = conn.execute(
+            "SELECT * FROM customers WHERE id=? AND deleted_at IS NULL", (customer_id,)
+        ).fetchone()
+        if customer is None:
+            return _customer_not_found()
+        ledger = get_customer_account_ledger(customer_id, conn=conn)
+        document_count = _customer_document_count_map(conn, [customer_id]).get(int(customer_id), 0)
+        documents = _customer_recent_documents(conn, customer_id)
+        price_total = _customer_price_count(conn, customer_id)
+    # 专属价复用手机端同一个查询（商品名/单价/学习时间口径一致），只取前 N 条。
+    price_list = readonly_queries.customer_price_list(customer_id, limit=CUSTOMER_DETAIL_PRICE_LIMIT) or {"prices": []}
+    return render_template(
+        "customers/detail.html",
+        customer=customer,
+        current_balance_cents=ledger["current_balance_cents"],
+        opening_balance_cents=ledger["opening_balance_cents"],
+        document_count=document_count,
+        documents=documents,
+        prices=price_list["prices"],
+        price_total=price_total,
+        price_limit=CUSTOMER_DETAIL_PRICE_LIMIT,
+        document_limit=CUSTOMER_DETAIL_DOCUMENT_LIMIT,
+        cents_to_yuan=cents_to_yuan,
+    )
+
+
 def _render_customer_edit(customer_id: int, *, error: str = "", status_code: int = 200, form: dict | None = None):
     with get_db() as conn:
         customer = conn.execute("SELECT * FROM customers WHERE id=? AND deleted_at IS NULL", (customer_id,)).fetchone()
     if customer is None:
-        return not_found("客户不存在，可能已被删除或从未存在。", back_url=url_for("customers.list_customers"))
+        return _customer_not_found()
     return render_template(
         "customers/edit.html",
         customer=customer,
@@ -447,7 +588,7 @@ def update_customer(customer_id: int):
     with get_db() as conn:
         existing = conn.execute("SELECT 1 FROM customers WHERE id=? AND deleted_at IS NULL", (customer_id,)).fetchone()
         if existing is None:
-            return not_found("客户不存在，可能已被删除或从未存在。", back_url=url_for("customers.list_customers"))
+            return _customer_not_found()
         conflict = customer_name_conflict(conn, name, exclude_customer_id=customer_id)
         if conflict is not None:
             return _render_customer_edit(customer_id, error=conflict.message, status_code=409, form=form)

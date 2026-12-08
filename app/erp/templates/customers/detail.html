@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{#
+  客户详情（只读）—— `.alma/ux-review` B14 / C11「客户列表点名字点不动」的落地页。
+  三件必须成立的事：
+    1. 余额与账款页 `#currentBalance` **同一个数**（都取 get_customer_account_ledger()，
+       这里不写第二套加减法）——两个页面给出两个数比不显示更糟；
+    2. 最近单据每行可点进只读详情（本页没有任何编辑/作废/删除入口）；
+    3. 客户不存在（含超长 id）走 404 中文页，不是 500。
+  金额格式与账款页保持字面一致（负数用 U+2212，千分位不加）：验收就是用两页的文本比对的。
+#}
+{# 桌面端 base.html 的 <title> 是固定文案（没有 title block），标题就由页面里的 <h2> 承担。 #}
+{% macro money(value) -%}¥{{ cents_to_yuan(value|abs) }}{%- endmacro %}
+{% macro balance_money(value) -%}{% if value < 0 %}−{% endif %}{{ money(value) }}{%- endmacro %}
+{% block content %}
+<style>
+  /* 排版口径与客户编辑页同一套（卡片分组 + 一卡一组），不引入新的一级标题层级。 */
+  .customer-facts { display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px 24px; }
+  .customer-fact { min-width:0; }
+  .customer-fact-label { display:block;margin-bottom:3px;color:var(--erp-muted);font-size:12px;font-weight:650; }
+  .customer-fact-value { font-size:14px;word-break:break-word; }
+  .customer-fact-full { grid-column:1/-1; }
+  .customer-stats { display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-bottom:4px; }
+  .customer-stat { padding:16px;border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-glass-bg-strong); }
+  .customer-stat-label { display:flex;align-items:baseline;justify-content:space-between;gap:10px;color:var(--erp-muted);font-size:12px;font-weight:650; }
+  .customer-stat-value { margin-top:7px;font-size:26px;font-weight:700;font-variant-numeric:tabular-nums; }
+  .customer-stat-value.is-owed { color:var(--erp-success); }
+  .customer-stat-value.is-overpaid { color:var(--erp-danger); }
+  .customer-stat-cap { margin-top:6px;color:var(--erp-muted);font-size:11px; }
+  /* 最近单据：整行是一个 <a>，点行内任意位置都进详情（不需要 JS 接管点击）。 */
+  .doc-table { display:grid;gap:0;border:1px solid var(--erp-border);border-radius:10px;overflow:hidden; }
+  .doc-row { display:grid;grid-template-columns:110px minmax(150px,1fr) 96px 130px 96px;align-items:center;gap:10px;
+             padding:9px 14px;border-top:1px solid var(--erp-border);color:inherit;text-decoration:none;font-size:13px; }
+  .doc-row.doc-head { border-top:0;background:var(--erp-surface-soft);color:var(--erp-muted);font-size:12px;font-weight:650;cursor:default; }
+  .doc-row:not(.doc-head):hover { background:var(--erp-glass-bg-strong); }
+  .doc-no { font-family:Consolas,"Courier New",monospace;font-size:12px; }
+  .doc-amount { text-align:right;font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap; }
+  .doc-status { color:var(--erp-muted);font-size:12px; }
+  .doc-row.is-void .doc-no, .doc-row.is-void .doc-amount { color:var(--erp-muted);text-decoration:line-through; }
+  .customer-empty { margin:0;padding:16px 2px;color:var(--erp-muted);font-size:13px; }
+  .price-table td.numeric-cell { text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap; }
+  .customer-note { margin-top:10px;color:var(--erp-muted);font-size:12px; }
+</style>
+<header class="page-header">
+  {# 名称给 id：验收与「返回本页」的落点都按它定位，不靠标题序号。 #}
+  <h2 id="customerDetailName">{{ customer.name }}</h2>
+  {% if customer_needs_completion(customer) %}
+  <span class="completion-chip" title="电话与地址都为空：补齐后会自动退出「待补全」筛选">待补全 · 缺联系方式</span>
+  {% endif %}
+  <div class="page-actions">
+    <a class="btn btn-primary" id="customerEditLink" href="/customers/{{ customer.id }}/edit">编辑客户</a>
+    {# 开单页目前只认 `date` 参数（见 routes/orders.py `next_order_no` 的调用处），
+       客户不会被自动带出；链接仍带上 customer_id，等开单页支持时这里不用再改，
+       title 里先说实话，免得点进去以为客户选好了。 #}
+    <a class="btn btn-success" id="customerNewOrderLink" href="/orders/new?customer_id={{ customer.id }}"
+       title="打开销售开单页；客户需在开单页重新选择或手输名称">去开单</a>
+    <a class="btn btn-info" id="customerLedgerLink" href="/accounts/?customer_id={{ customer.id }}">查流水</a>
+    <a class="btn btn-secondary page-return" href="/customers/">返回列表</a>
+  </div>
+</header>
+
+<div class="detail-stack">
+  {# 1. 档案：电话 / 地址 / 备注。空值给「—」，不留空白格让人以为页坏了。 #}
+  <section class="card"><div class="card-body">
+    <div class="card-head">
+      <h3>档案</h3>
+      <span class="card-cap">来源：{{ origin_label(customer.origin) }}</span>
+    </div>
+    <div class="customer-facts">
+      <div class="customer-fact">
+        <span class="customer-fact-label">电话</span>
+        <span class="customer-fact-value" id="customerPhone">{{ customer.phone or '—' }}</span>
+      </div>
+      <div class="customer-fact">
+        <span class="customer-fact-label">地址</span>
+        <span class="customer-fact-value" id="customerAddress">{{ customer.address or '—' }}</span>
+      </div>
+      <div class="customer-fact customer-fact-full">
+        <span class="customer-fact-label">备注</span>
+        <span class="customer-fact-value" id="customerNotes">{{ customer.notes or '—' }}</span>
+      </div>
+    </div>
+  </div></section>
+
+  {# 2. 三个数字。余额口径 = 账款页同一个函数（期初 + 单据 + 调整 − 收款 − 拿货 + 退拿货）。 #}
+  <section class="customer-stats" id="customerNumbers">
+    <div class="customer-stat">
+      <div class="customer-stat-label"><span>当前余额</span><span>正数=对方欠我</span></div>
+      <div class="customer-stat-value {% if current_balance_cents > 0 %}is-owed{% elif current_balance_cents < 0 %}is-overpaid{% endif %}"
+           id="customerCurrentBalance">{{ balance_money(current_balance_cents) }}</div>
+      <div class="customer-stat-cap" id="customerBalanceCaption">
+        {%- if current_balance_cents > 0 %}对方欠我 {{ money(current_balance_cents) }}
+        {%- elif current_balance_cents < 0 %}我欠对方 {{ money(current_balance_cents) }}
+        {%- else %}已结清，互不相欠{% endif -%}
+      </div>
+    </div>
+    <div class="customer-stat">
+      <div class="customer-stat-label"><span>期初余额</span><span>迁移时录入</span></div>
+      <div class="customer-stat-value" id="customerOpeningBalance">{{ balance_money(opening_balance_cents) }}</div>
+      <div class="customer-stat-cap">旧软件里的未结欠款，之后的变动都由单据与收款产生</div>
+    </div>
+    <div class="customer-stat">
+      <div class="customer-stat-label"><span>累计单据数</span><span>张</span></div>
+      <div class="customer-stat-value" id="customerDocumentCount">{{ document_count }}</div>
+      <div class="customer-stat-cap">销售 / 退货 / 拿货 / 退拿货，不含回收站里的</div>
+    </div>
+  </section>
+
+  {# 3. 最近 5 张单据：整行可点 → 该单据的只读详情页（四类各自的详情地址）。 #}
+  <section class="card"><div class="card-body">
+    <div class="card-head">
+      <h3>最近单据</h3>
+      <span class="card-cap">最多 {{ document_limit }} 张，按业务日期倒序</span>
+    </div>
+    {% if documents %}
+    <div class="doc-table" id="customerDocuments" role="list">
+      <div class="doc-row doc-head" aria-hidden="true">
+        <span>日期</span><span>单号</span><span>类型</span><span style="text-align:right">金额</span><span>状态</span>
+      </div>
+      {% for document in documents %}
+      <a class="doc-row{% if document.status_is_void %} is-void{% endif %}" role="listitem"
+         id="customerDocument{{ document.id }}" href="{{ document.detail_url }}"
+         title="查看单据 {{ document.order_no }}（只读）">
+        <span class="doc-date">{{ document.business_date }}</span>
+        <span class="doc-no">{{ document.order_no }}</span>
+        <span class="doc-type"><span class="order-type-tag order-type-tag--{{ document.order_type }}">{{ document.type_label }}</span></span>
+        <span class="doc-amount">{{ money(document.amount_cents) }}</span>
+        <span class="doc-status">{{ document.status_label }}</span>
+      </a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="customer-empty" id="customerDocumentsEmpty">还没有单据 · 在「开单」里给这个客户开过销售单或拿货单之后，这里按时间倒序列出</p>
+    {% endif %}
+    {% if document_count > documents|length %}
+    <p class="customer-note">这个客户共有 {{ document_count }} 张单据，这里只列最近 {{ documents|length }} 张；完整清单见 <a href="/orders/?customer={{ customer.name|urlencode }}">单据管理 · 按客户名筛选</a>。</p>
+    {% endif %}
+  </div></section>
+
+  {# 4. 专属价：最多列 20 条 + 总数；没有就说清「手输价格会自动记下来」，别让人以为坏了。 #}
+  <section class="card"><div class="card-body">
+    <div class="card-head">
+      <h3>专属价</h3>
+      <span class="card-cap" id="customerPriceCount">共 {{ price_total }} 条{% if price_total > prices|length %}（下面列出前 {{ prices|length }} 条）{% endif %}</span>
+    </div>
+    {% if prices %}
+    <div class="table-responsive">
+      <table class="table table-sm align-middle price-table" id="customerPrices">
+        <thead><tr><th>商品</th><th>单位</th><th class="numeric-cell">专属单价</th><th>更新于</th></tr></thead>
+        <tbody>
+        {% for price in prices %}
+        <tr>
+          <td title="{{ price.product_name }}">{{ price.product_name }}</td>
+          <td>{{ price.unit }}</td>
+          <td class="numeric-cell">{{ money(price.price_cents) }}</td>
+          <td>{{ price.updated_label }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="customer-empty" id="customerPricesEmpty">这个客户还没有专属价，开单时手输的价格会自动记下来</p>
+    {% endif %}
+  </div></section>
+</div>
+{% endblock %}

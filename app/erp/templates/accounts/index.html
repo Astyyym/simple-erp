@@ -59,6 +59,24 @@
   .entry-form-payment { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .entry-form-payment .field-wide { grid-column:1/-1; }
   .entry-form-payment .entry-submit { display:flex;justify-content:flex-end; }
+  /* 收款方式拆行（2026-12-09）：每行「方式 + 金额 + 删除」，底部「+ 再加一种方式」+ 实时合计。
+     一行 = 一条 payments 记录，所以行内各字段长度必须一眼看出是「一笔钱拆两半」。 */
+  .entry-form-payment .payment-lines { display:flex;flex-direction:column;gap:7px; }
+  .payment-lines-head,.payment-line { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 66px;gap:8px;align-items:center; }
+  .payment-lines-head { font-size:11.5px;color:var(--erp-muted); }
+  .payment-lines-head span:last-child { text-align:center; }
+  .payment-line .payment-line-remove { min-height:37px;padding:0 8px;font-size:12px; }
+  .payment-line .payment-line-remove[disabled] { opacity:.42;cursor:not-allowed; }
+  .payment-lines-actions { display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:2px; }
+  .payment-total { margin-left:auto;font-size:12.5px;color:var(--erp-muted);font-variant-numeric:tabular-nums; }
+  .payment-total strong { color:var(--erp-ink);font-size:15px;font-weight:700; }
+  /* 窄屏（≤520）：三列挤不下就别挤 —— 方式独占一行，下面「金额 + 删除」并排。
+     列头只对得上三列布局，此时一并隐藏（字段自带 placeholder 与 aria-label）。 */
+  @media(max-width:520px) {
+    .payment-lines-head { display:none; }
+    .payment-line { grid-template-columns:minmax(0,1fr) 66px; }
+    .payment-line .payment-line-method { grid-column:1/-1; }
+  }
   .entry-card h4 .entry-card-balance { color:var(--erp-muted);font-weight:600;font-size:12.5px; }
   .entry-warning { margin:8px 0 0;padding:6px 9px;border-radius:6px;background:rgba(199,53,53,.09);color:var(--erp-danger);font-size:12px;font-weight:600; }
   .entry-warning[hidden] { display:none; }
@@ -94,7 +112,12 @@
   {% if notice.kind == 'void' %}
   <span>已作废，余额恢复为 {{ balance_money(notice.current_balance_cents) }}。</span>
   {% else %}
+  {# 多方式收款一次落了 N 条：先说条数再说合计，否则「已登记 ¥700.00」会让人以为只多了一条。 #}
+  {% if notice.count > 1 %}
+  <span id="paymentNoticeText">已登记 {{ notice.count }} 笔收款，合计 {{ money(notice.amount_cents) }}（{{ notice.date }}）。</span>
+  {% else %}
   <span id="paymentNoticeText">已登记 {{ money(notice.amount_cents) }} 收款（{{ notice.date }}）。</span>
+  {% endif %}
   {% if not notice.in_range %}
   <span id="paymentNoticeOutOfRange">它不在当前 {{ notice.range_label }} 区间 —— <a class="link-action" id="paymentNoticeLink" href="{{ notice.all_dates_url }}">点此查看（全部日期）</a>。</span>
   {% endif %}
@@ -176,14 +199,32 @@
   <article class="card entry-card"><h4 id="paymentCardTitle">登记收款 · {{ selected_customer.name }} · <span class="entry-card-balance">当前余额 {{ balance_money(ledger.current_balance_cents) }}</span></h4>
     <form class="entry-form entry-form-payment" id="paymentForm" method="post" action="{{ url_for('accounts.payment') }}">
       <input type="hidden" name="customer_id" value="{{ selected_customer.id }}"><input type="hidden" name="start_date" value="{{ start_date }}"><input type="hidden" name="end_date" value="{{ end_date }}">
-      <div class="field"><label for="paymentAmount">收款金额（元）</label><input class="form-control" id="paymentAmount" name="amount" type="number" min="0.01" step="0.01" placeholder="例如 500.00" required></div>
-      <div class="field"><label for="paymentMethod">收款方式</label><input class="form-control" id="paymentMethod" name="method" value="现金" required></div>
+      {# 收款方式可拆分（2026-12-09）：一笔收款可以「现金 500 + 微信 200」混付。
+         payments 一行一笔，所以这里每行提交一对 `method` + `amount`，服务端按行
+         落成多条记录（同客户/同日期/同备注），台账里就是几行、金额相加 = 合计。
+         默认 1 行；只剩 1 行时删除按钮禁用（不能把整张卡删空）。 #}
+      <div class="field field-wide payment-lines" id="paymentLines">
+        <div class="payment-lines-head" aria-hidden="true"><span>收款方式</span><span>金额（元）</span><span>操作</span></div>
+        <div class="payment-line" data-payment-line>
+          <input class="form-control payment-line-method" name="method" list="paymentMethodOptions" value="现金" maxlength="20" autocomplete="off" placeholder="例如 现金 / 微信" aria-label="第 1 行收款方式">
+          <input class="form-control payment-line-amount" name="amount" type="number" min="0.01" step="0.01" placeholder="例如 500.00" aria-label="第 1 行收款金额（元）" required>
+          <button class="btn btn-sm btn-outline-danger payment-line-remove" type="button" data-payment-remove disabled>删除</button>
+        </div>
+      </div>
+      {# 方式候选取历史真实用过的值（`SELECT DISTINCT method FROM payments`），
+         仍是可自由输入的文本 —— datalist 只做建议，不锁死。 #}
+      <datalist id="paymentMethodOptions">{% for method_option in payment_methods %}<option value="{{ method_option }}"></option>{% endfor %}</datalist>
+      <div class="field field-wide payment-lines-actions">
+        <button class="btn btn-sm btn-outline-secondary" type="button" id="paymentAddLine">+ 再加一种方式</button>
+        <span class="payment-total" id="paymentTotal">合计 <strong id="paymentTotalValue">¥0.00</strong></span>
+      </div>
       <div class="field"><label for="paymentDate">收款日期</label><input class="form-control" id="paymentDate" name="payment_date" type="date" value="{{ today }}" required></div>
       <div class="field"><label for="paymentNotes">备注（可选）</label><input class="form-control" id="paymentNotes" name="notes" maxlength="200" placeholder="例如：9-28 微信转账，补录"></div>
       <div class="field field-wide entry-submit"><button class="btn btn-success" id="paymentSubmit" type="submit" data-requires-customer>保存收款</button></div>
     </form>
     <p class="entry-warning" id="entryCustomerHint" role="alert" hidden>客户框已改动但还没从候选里选中客户 —— 请先选择客户，再保存（否则可能记到上一位客户名下）。</p>
-    <p data-ui-hint class="entry-note">金额按正数录入；日期默认今天，补录旧账直接改日期。备注会作为这条流水的摘要显示。</p>
+    <p class="entry-warning" id="paymentTotalHint" role="alert" hidden>合计必须大于 0：请至少给一行填上收款金额（例如 500.00）。</p>
+    <p data-ui-hint class="entry-note">金额按正数录入；日期默认今天，补录旧账直接改日期。备注会作为这条流水的摘要显示。多种方式（现金 + 微信…）用「+ 再加一种方式」分行填写，台账会按行分开记。</p>
   </article>
   <article class="card entry-card"><h4>账务调整</h4>
     <form class="entry-form" method="post" action="{{ url_for('accounts.adjustment') }}">
@@ -402,6 +443,91 @@
     // 改字即清空已选 id：否则「选了 A 再把名字改成 B」会带着 A 的 id 去查流水。
     () => { hidden.value = ''; guardEntry(); },
   );
+})();
+</script>
+<script>
+/* 收款方式拆行（2026-12-09）：一笔收款可以「现金 500 + 微信 200」混付 —— 每行
+   「方式 + 金额」，服务端按行落成多条 payments（同客户/同日期/同备注）。
+   默认 1 行，「+ 再加一种方式」加行，只剩 1 行时删除禁用，底部合计随输入实时更新。
+   本脚本必须在 data-refresh-fragment **之外**，且全部走 document 上的事件委托：
+   收款卡在 fragment 里，就地刷新后卡是**新节点**，直接绑上去的监听会一起消失。 */
+(() => {
+  const parseAmount = input => {
+    const number = Number.parseFloat(String((input && input.value) || '').replace(/,/g, ''));
+    return Number.isFinite(number) ? number : 0;
+  };
+  const lines = () => {
+    const wrap = document.getElementById('paymentLines');
+    return wrap ? Array.from(wrap.querySelectorAll('[data-payment-line]')) : [];
+  };
+  const batchTotal = rows => rows.reduce((sum, row) => sum + parseAmount(row.querySelector('[name="amount"]')), 0);
+  // 行序就是落库顺序：服务端说「第 2 行金额必须大于 0」时，用户要能一眼对上那一行。
+  const relabel = rows => rows.forEach((row, index) => {
+    const method = row.querySelector('[name="method"]');
+    const amount = row.querySelector('[name="amount"]');
+    if (method) method.setAttribute('aria-label', `第 ${index + 1} 行收款方式`);
+    if (amount) amount.setAttribute('aria-label', `第 ${index + 1} 行收款金额（元）`);
+  });
+  const sync = () => {
+    const rows = lines();
+    if (!rows.length) return;
+    const total = batchTotal(rows);
+    const value = document.getElementById('paymentTotalValue');
+    if (value) value.textContent = `¥${total.toFixed(2)}`;
+    rows.forEach(row => {
+      const remove = row.querySelector('[data-payment-remove]');
+      if (remove) remove.disabled = rows.length <= 1;
+    });
+    relabel(rows);
+    // 合计一旦大于 0 就把「合计必须大于 0」的提示收回去；**不在初始空表单上先亮红灯**
+    // （刚打开卡片就报错只会让人以为自己填错了），只在真的拦下提交时才显示。
+    const hint = document.getElementById('paymentTotalHint');
+    if (hint && total > 0) hint.hidden = true;
+  };
+  const addLine = () => {
+    const wrap = document.getElementById('paymentLines');
+    if (!wrap) return;
+    const row = document.createElement('div');
+    row.className = 'payment-line';
+    row.dataset.paymentLine = '';
+    row.innerHTML = '<input class="form-control payment-line-method" name="method" list="paymentMethodOptions" value="现金" maxlength="20" autocomplete="off" placeholder="例如 现金 / 微信">'
+      + '<input class="form-control payment-line-amount" name="amount" type="number" min="0.01" step="0.01" placeholder="例如 500.00" required>'
+      + '<button class="btn btn-sm btn-outline-danger payment-line-remove" type="button" data-payment-remove>删除</button>';
+    wrap.appendChild(row);
+    sync();
+    const amount = row.querySelector('[name="amount"]');
+    if (amount) amount.focus();
+  };
+
+  document.addEventListener('click', event => {
+    if (!event.target.closest) return;
+    if (event.target.closest('#paymentAddLine')) { event.preventDefault(); addLine(); return; }
+    const remove = event.target.closest('[data-payment-remove]');
+    if (remove) {
+      event.preventDefault();
+      if (lines().length <= 1) return;
+      const row = remove.closest('[data-payment-line]');
+      if (row) row.remove();
+      sync();
+    }
+  });
+  document.addEventListener('input', event => {
+    if (event.target.closest && event.target.closest('#paymentLines')) sync();
+  });
+  // 合计必须 > 0 才能提交：原生 min="0.01" 只挡单行，拆成 0+0 或把最后一行清空时
+  // 需要一句明确的话（服务端同样拒绝，这里只是不让用户白跑一趟）。
+  document.addEventListener('submit', event => {
+    const form = event.target;
+    if (!form || form.id !== 'paymentForm') return;
+    const rows = lines();
+    if (!rows.length || batchTotal(rows) > 0) return;
+    event.preventDefault();
+    const hint = document.getElementById('paymentTotalHint');
+    if (hint) hint.hidden = false;
+    const firstAmount = rows[0].querySelector('[name="amount"]');
+    if (firstAmount) firstAmount.focus();
+  });
+  sync();
 })();
 </script>
 <script>

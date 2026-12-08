@@ -174,8 +174,12 @@ def summarize_analytics(
                 f"WHERE {order_flow_where} AND order_type='sale'"
             )
         if type_allowed("return"):
+            # 退货单的 total_amount_cents **本身已经是负数**（accounting.py 建单/改单都写
+            # `-total_amount`），这里再乘 -1 会把退货变成加项 —— 曾经的真实 bug：
+            # 「流水净额」= 销售 + 退货 − 拿货 + 退拿货，与它自己的文案相反，
+            # 差额行里多出来的残差正好是 2×退货金额。所以 sign 必须取 +1。
             flow_parts.append(
-                f"SELECT order_date AS flow_date, -1 AS sign, total_amount_cents FROM orders "
+                f"SELECT order_date AS flow_date, 1 AS sign, total_amount_cents FROM orders "
                 f"WHERE {order_flow_where} AND order_type='return'"
             )
         if type_allowed("purchase"):
@@ -413,6 +417,14 @@ def summarize_analytics(
         "returns_amount_cents": sum(row["returns_amount_cents"] for row in product_rows),
         "net_sales_amount_cents": net_sales_amount,
     }
+    # 口径说明（2026-12-08）：只给页面上「两个净额为什么不同」那行注解取数，
+    # 不参与任何既有金额计算、也不改变任何口径。
+    # - purchase_net_cents：拿货/退拿货在流水净额里的净贡献（退拿货 +、拿货 −）；
+    # - net_sales_gap_cents：同一区间上「流水净额 − 净销售额」的差。
+    flow_totals["purchase_net_cents"] = (
+        int(flow_totals["purchase_return_amount_cents"]) - int(flow_totals["purchase_amount_cents"])
+    )
+    flow_totals["net_sales_gap_cents"] = int(flow_totals["net_flow_cents"]) - net_sales_amount
     cutoff = end_date or date.today().isoformat()
     rankings = {
         # 数量榜只按数量排序，全品类同一张榜，不按单位分组；单位随数值一起显示。
