@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 from decimal import InvalidOperation
 from uuid import uuid4
 
@@ -20,6 +21,7 @@ from erp.services.master_data_import import (
     ImportPreview,
 )
 from erp.services.master_data_quality import COMPLETION_ORIGINS_SQL
+from erp.services.reconciliation import customer_recent_reconciliations, last_recon_map
 from erp.utils.exporting import (
     customer_export_headers,
     customer_export_rows,
@@ -80,7 +82,7 @@ def download_import_template():
 def export_customers_excel():
     q = request.args.get("q", "").strip()
     with get_db() as conn:
-        customers, _suggestions, _truncated, _todo = _customer_list_context(conn, q)
+        customers, _suggestions, _truncated, _todo, _stale = _customer_list_context(conn, q)
     return workbook_download(
         customer_export_headers(),
         customer_export_rows(customers),
@@ -163,7 +165,49 @@ def _customer_document_count_map(conn, customer_ids: list[int]) -> dict[int, int
     return {int(row["customer_id"]): int(row["doc_count"] or 0) for row in rows}
 
 
-def _customer_list_context(conn, q: str = "", quality: str = "", sort: str = "", order: str = ""):
+# 「超过 30 天没对账」的阈值（2026-12-08）。与客户列表「上次对账」列的警示色同一个数：
+# 严格大于 30 天才算「该出单了」，第 30 天当天仍是正常色（口径写死在这里，模板只读）。
+STALE_RECON_DAYS = 30
+
+
+def _recon_age_today() -> date:
+    return date.today()
+
+
+def _recon_age_days(last_end: str | None, today: date) -> int | None:
+    """上次对账截止日距今天数；没有记录 / 日期坏掉返回 None（模板显示「从未对账」）。"""
+    if not last_end:
+        return None
+    try:
+        parsed = date.fromisoformat(str(last_end).strip())
+    except (TypeError, ValueError):
+        return None
+    return (today - parsed).days
+
+
+def _stale_recon_customer_ids(last_recon: dict[int, str], balances: dict[int, int], today: date) -> set[int]:
+    """「欠款待对账」的客户 id。
+
+    口径（2026-12-08 用户决定）：**有欠款**（当前余额 > 0）且满足任一：
+      - 从未对账（没有「已出单且截止日非空」的快照）；
+      - 上次对账截止日距今**严格大于** 30 天。
+
+    余额直接用 `customer_balance_map()` 的结果，不在这里另算一套加减法；
+    「我欠对方 / 已结清」（余额 ≤ 0）不算 —— 该收的钱都没有，谈不上催对账。
+    「从未对账」此前被有意排除，导致新装第一天空列表；用户要求并进来。
+    """
+    stale: set[int] = set()
+    for customer_id, balance in balances.items():
+        if balance <= 0:
+            continue
+        last_end = last_recon.get(int(customer_id))
+        days = _recon_age_days(last_end, today)
+        if days is None or days > STALE_RECON_DAYS:
+            stale.add(int(customer_id))
+    return stale
+
+
+def _customer_list_context(conn, q: str = "", quality: str = "", sort: str = "", order: str = "", today: date | None = None):
     # 待补全口径（2026-10-14 第二轮）：来源 = 开单攒出 + 批量导入，且电话与地址都为空。
     # 必须与 services/master_data_quality 同源，别在这里另写一套条件。
     todo_sql = (
@@ -186,8 +230,9 @@ def _customer_list_context(conn, q: str = "", quality: str = "", sort: str = "",
         )
     else:
         order_by = "ORDER BY name COLLATE NOCASE ASC, id ASC"
-    # 按欠款排序时不能靠 SQL 的 LIMIT 截断（顺序还没算出来），先取全量再排再截。
-    fetch_limit = "" if sort == "debt" else " LIMIT 200"
+    # 按欠款排序 / 按「超过 30 天没对账」筛时不能靠 SQL 的 LIMIT 截断（顺序或命中的客户
+    # 还没算出来），先取全量再排/筛再截。
+    fetch_limit = "" if sort == "debt" or quality == "stale" else " LIMIT 200"
     if q:
         customers = conn.execute(
             f"SELECT * FROM customers WHERE deleted_at IS NULL AND ({name_match_clause()} OR phone LIKE ? OR address LIKE ?)"
@@ -206,12 +251,27 @@ def _customer_list_context(conn, q: str = "", quality: str = "", sort: str = "",
     balances = _customer_balance_map(conn, [row["id"] for row in customers])
     # A5/B3：删除确认文案要报「还有几张单据」，同样一次批量查好（模板只读）。
     document_counts = _customer_document_count_map(conn, [row["id"] for row in customers])
+    # 2026-12-08「上次对账」列：客户 → 最近一张已出单快照的 end_date（一次批量查完）。
+    # 口径与对账台账一致（只算已出单、end_date 非空、取最大截止日）。
+    last_recon = last_recon_map(conn)
+    today = today or _recon_age_today()
+    stale_ids = _stale_recon_customer_ids(last_recon, balances, today)
     records = []
     for row in customers:
         record = dict(row)
         record["balance_cents"] = balances.get(int(row["id"]), 0)
         record["document_count"] = document_counts.get(int(row["id"]), 0)
+        last_end = last_recon.get(int(row["id"]))
+        record["last_recon_end"] = last_end or ""
+        record["last_recon_days"] = _recon_age_days(last_end, today)
+        record["last_recon_stale"] = int(row["id"]) in stale_ids
         records.append(record)
+    if quality == "stale":
+        # 「欠款待对账」= 有欠款 且（从未对账 或 上次截止日距今 > 30 天）。
+        # 该收的钱一分没有的客户不进这个筛选（见 _stale_recon_customer_ids）。
+        records = [record for record in records if record["last_recon_stale"]]
+    # chip 上的数字口径是「全库」（不是当前这页结果），否则用户看不出还有多少家该对账了。
+    stale_count = len(stale_ids)
     if sort == "debt":
         # 欠款正序 = 多→少（柜台最常问「谁欠得多」）；倒序 = 少→多。
         records.sort(key=lambda item: (-item["balance_cents"], item["name"]), reverse=descending)
@@ -219,6 +279,7 @@ def _customer_list_context(conn, q: str = "", quality: str = "", sort: str = "",
         records = records[:200]
     else:
         truncated = len(records) >= 200
+        records = records[:200]
     customers = records
     suggestions = conn.execute(
         f"SELECT DISTINCT name FROM customers WHERE deleted_at IS NULL AND {name_match_clause()} ORDER BY name LIMIT 20",
@@ -229,7 +290,7 @@ def _customer_list_context(conn, q: str = "", quality: str = "", sort: str = "",
         f" AND origin IN {COMPLETION_ORIGINS_SQL}"
         " AND TRIM(COALESCE(phone, ''))='' AND TRIM(COALESCE(address, ''))=''"
     ).fetchone()["c"]
-    return customers, suggestions, truncated, todo_count
+    return customers, suggestions, truncated, todo_count, stale_count
 
 
 @customers_bp.post("/import")
@@ -240,9 +301,9 @@ def import_customers():
     except (ImportFileError, AttributeError) as exc:
         message = str(exc) if str(exc) else "请选择要导入的文件"
         with get_db() as conn:
-            customers, suggestions, truncated, todo_count = _customer_list_context(conn)
+            customers, suggestions, truncated, todo_count, stale_count = _customer_list_context(conn)
         return _render_customer_list(
-            customers, suggestions, truncated, todo_count,
+            customers, suggestions, truncated, todo_count, stale_count,
             status_code=400,
             import_error=message,
         )
@@ -324,20 +385,21 @@ def import_customers_confirm():
                      int(row.payload.get("opening_balance_cents", 0)), name),
                 )
                 result.added += 1
-        customers, suggestions, truncated, todo_count = _customer_list_context(conn)
+        customers, suggestions, truncated, todo_count, stale_count = _customer_list_context(conn)
     return _render_customer_list(
-        customers, suggestions, truncated, todo_count,
+        customers, suggestions, truncated, todo_count, stale_count,
         import_result=result,
     )
 
 
-def _render_customer_list(customers, suggestions, truncated, todo_count, *, status_code: int = 200, **extra):
+def _render_customer_list(customers, suggestions, truncated, todo_count, stale_count=0, *, status_code: int = 200, **extra):
     """客户列表页的统一出口（4 条路径都从这里渲染，避免各自漏传新变量）。"""
     context = {
         "customers": customers,
         "suggestions": suggestions,
         "truncated": truncated,
         "todo_count": todo_count,
+        "stale_count": stale_count,
         "quality": "",
         "sort": "",
         "order": "",
@@ -355,7 +417,8 @@ def list_customers():
     q = request.args.get("q", "").strip()
     # 档案筛选与排序都只接受白名单取值（不把任意串带进查询）。
     quality = request.args.get("quality", "").strip()
-    if quality not in ("", "todo"):
+    # 2026-12-08 加 "stale"（超过 30 天没对账）；白名单外的值一律当「全部」。
+    if quality not in ("", "todo", "stale"):
         quality = ""
     sort = request.args.get("sort", "").strip()
     if sort not in ("", "pinyin", "debt"):
@@ -369,9 +432,9 @@ def list_customers():
     create_open = request.args.get("create") == "1"
     create_form = {"name": request.args.get("name", "").strip()} if create_open else None
     with get_db() as conn:
-        customers, suggestions, truncated, todo_count = _customer_list_context(conn, q, quality, sort, order)
+        customers, suggestions, truncated, todo_count, stale_count = _customer_list_context(conn, q, quality, sort, order)
     return _render_customer_list(
-        customers, suggestions, truncated, todo_count,
+        customers, suggestions, truncated, todo_count, stale_count,
         quality=quality, sort=sort, order=order, q=q,
         create_open=create_open, create_form=create_form,
     )
@@ -420,9 +483,9 @@ def create_customer_view():
         ), 409
     except ValueError as exc:
         with get_db() as conn:
-            customers, suggestions, truncated, todo_count = _customer_list_context(conn)
+            customers, suggestions, truncated, todo_count, stale_count = _customer_list_context(conn)
         return _render_customer_list(
-            customers, suggestions, truncated, todo_count,
+            customers, suggestions, truncated, todo_count, stale_count,
             status_code=400,
             create_error=str(exc),
             create_form=form,
@@ -439,6 +502,7 @@ def create_customer_view():
 
 CUSTOMER_DETAIL_DOCUMENT_LIMIT = 5     # 「最近 5 张单据」
 CUSTOMER_DETAIL_PRICE_LIMIT = 20       # 专属价最多列 20 条，超出只报总数
+CUSTOMER_DETAIL_RECON_LIMIT = 3        # 2026-12-08「最近 3 次对账」（需求写死 3 次）
 
 # 四类单据的标签口径与 `routes/orders.py:list_orders()` 一致（同一个中文词，不另造一套）。
 DOCUMENT_TYPE_LABELS = {"sale": "销售单", "return": "退货单", "purchase": "拿货单", "purchase_return": "退拿货单"}
@@ -529,6 +593,8 @@ def customer_detail(customer_id: int):
         document_count = _customer_document_count_map(conn, [customer_id]).get(int(customer_id), 0)
         documents = _customer_recent_documents(conn, customer_id)
         price_total = _customer_price_count(conn, customer_id)
+    # 2026-12-08「最近 3 次对账」：只列已出单（草稿不算一次「对过账」）。
+    recent_reconciliations = customer_recent_reconciliations(customer_id, limit=CUSTOMER_DETAIL_RECON_LIMIT)
     # 专属价复用手机端同一个查询（商品名/单价/学习时间口径一致），只取前 N 条。
     price_list = readonly_queries.customer_price_list(customer_id, limit=CUSTOMER_DETAIL_PRICE_LIMIT) or {"prices": []}
     return render_template(
@@ -542,6 +608,8 @@ def customer_detail(customer_id: int):
         price_total=price_total,
         price_limit=CUSTOMER_DETAIL_PRICE_LIMIT,
         document_limit=CUSTOMER_DETAIL_DOCUMENT_LIMIT,
+        recent_reconciliations=recent_reconciliations,
+        recon_limit=CUSTOMER_DETAIL_RECON_LIMIT,
         cents_to_yuan=cents_to_yuan,
     )
 

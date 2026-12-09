@@ -1,13 +1,91 @@
 {% extends "base.html" %}
+{#
+  往来对账（+/accounts/reconciliation）—— 2026-12-08 加「对账台账」：
+    1. 客户选中后自动带出「上次对到哪天」与默认区间（上次截止日 + 1 → 上一自然月末）；
+    2. 三数卡：期初应收 / 本期净变动 / 本期末应收（数字只有一个来源 accounting ledger）；
+    3. 「出单」把这三数冻进台账；已出单后再改单，卡上并排显示「按当前重算」与差额。
+  UI 以 designs/reconciliation-ledger-v1/index.html 为准（浅色/深色两套都已对齐）。
+#}
+{# 带方向的金额：正数 +¥、负数 −¥、0 就不带符号（「收款 +¥0.00」会让人以为这笔是加钱）。 #}
+{% macro signed_money(value) -%}
+{%- if value > 0 -%}+¥{{ cents_to_yuan(value) }}
+{%- elif value < 0 -%}−¥{{ cents_to_yuan(value|abs) }}
+{%- else -%}¥0.00{%- endif -%}
+{%- endmacro %}
 {% block content %}
 <style>
   .recon-head h1{margin:0}.recon-head p{margin:5px 0 0;color:var(--erp-muted);font-size:13px}
   .recon-filters{display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:16px}.recon-filters .suggest-wrap{position:relative}.recon-actions{display:flex;gap:8px;align-items:center;min-height:40px}.recon-panel{padding:16px;border:1px solid var(--erp-glass-border);border-radius:var(--erp-radius);background:var(--erp-glass-bg);box-shadow:var(--erp-glass-shadow)}
   .recon-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}.recon-toolbar strong{font-variant-numeric:tabular-nums}.recon-toolbar .actions{display:flex;gap:8px}.recon-table input{width:16px;height:16px}.return-row{color:var(--erp-danger)}.empty-state{padding:20px;text-align:center;color:var(--erp-muted);border:1px dashed var(--erp-border)}
   @media(max-width:800px){.recon-filters{grid-template-columns:1fr 1fr}.recon-filters .recon-actions{grid-column:1/-1}.recon-toolbar{align-items:flex-start;flex-direction:column}.recon-toolbar .actions{width:100%;flex-wrap:wrap}}
+  /* 「出单 / 撤销出单 / 标记已确认」都是 POST 表单，按钮要和旁边的 <a class="btn"> 一样平铺成一行 */
+  .recon-action-form{display:inline-flex;margin:0}
+  /* ── 上次对账（设计稿 .last-recon）：只放「对到哪天 / 什么时候出单 / 确认没有」，
+        金额一律交给下面三张卡，同一个数不出现两遍。一行读完，不折行。 ── */
+  .last-recon{display:flex;flex-wrap:nowrap;align-items:center;gap:10px;min-height:44px;padding:9px 16px;margin-bottom:14px;
+    border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-surface-soft);font-size:13px;overflow:hidden}
+  .lr-tag{display:inline-flex;align-items:center;height:22px;padding:0 8px;flex:0 0 auto;border-radius:4px;background:var(--erp-primary-soft);
+    color:var(--erp-primary);font-size:12px;font-weight:650;letter-spacing:.02em;white-space:nowrap}
+  .lr-range{font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .lr-sep{color:var(--erp-border-strong);flex:0 0 auto}
+  .lr-item{white-space:nowrap}
+  .lr-item strong{font-variant-numeric:tabular-nums}
+  .lr-link{color:var(--erp-primary);text-decoration:none;font-weight:600;white-space:nowrap;margin-left:auto;flex:0 0 auto}
+  .lr-link:hover{text-decoration:underline}
+  .lr-never{color:var(--erp-muted);font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .lr-never strong{color:var(--erp-ink)}
+  /* ── 三数汇总（设计稿 .summary-row）：期初 / 净变动 / 期末 ── */
+  .summary-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:16px}
+  .sum-card{padding:14px 16px;border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-glass-bg-strong);min-width:0}
+  .sum-label{color:var(--erp-muted);font-size:12px;font-weight:650;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+  .sum-cap{font-weight:400;color:var(--erp-muted);font-size:11.5px}
+  .sum-value{margin-top:6px;font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+  .sum-value .u{font-size:16px;font-weight:600;margin-right:2px}
+  .sum-foot{margin-top:5px;color:var(--erp-muted);font-size:12px}
+  .sum-foot .money-neg,.sum-foot .money-pos{font-weight:600}
+  .sum-recalc{margin-top:4px;color:var(--erp-danger);font-size:12px;font-variant-numeric:tabular-nums}
+  /* ── 出单状态条 / 差异警告（设计稿 .issue-bar / .diff-warn）── */
+  .issue-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:10px 16px;margin-bottom:12px;
+    border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-surface-soft);font-size:13px}
+  .issue-bar .ib-text{color:var(--erp-muted)}
+  .issue-bar .ib-right{margin-left:auto;display:flex;gap:14px;align-items:center}
+  .act{background:none;border:0;padding:0;color:var(--erp-primary);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit}
+  .act:hover{text-decoration:underline}
+  .diff-warn{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;margin-bottom:14px;border:1px solid #f3c2c2;
+    border-left:3px solid var(--erp-danger);border-radius:6px;background:rgba(199,53,53,.06);font-size:13px;line-height:1.55}
+  .diff-warn .dw-ico{flex:0 0 auto;width:18px;height:18px;color:var(--erp-danger);margin-top:1px}
+  .diff-warn strong{font-variant-numeric:tabular-nums}
+  html[data-ui-theme="dark"] .diff-warn{border-color:#5a2b2b;background:rgba(248,113,113,.08)}
+  /* ── 状态徽标（设计稿 .badge-state）── */
+  .badge-state{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:4px;font-size:12px;font-weight:650;letter-spacing:.02em;white-space:nowrap}
+  .badge-state.is-issued{background:#eff6ff;color:#1d4ed8;border:1px solid #c9dcff}
+  .badge-state.is-confirmed{background:#ecfdf3;color:#17803d;border:1px solid #a7f3d0}
+  .badge-state.is-draft{background:var(--erp-surface-soft);color:var(--erp-muted);border:1px solid var(--erp-border)}
+  html[data-ui-theme="dark"] .badge-state.is-issued{background:#1e293b;color:#93c5fd;border-color:#2b3648}
+  html[data-ui-theme="dark"] .badge-state.is-confirmed{background:#14291f;color:#6ee7b7;border-color:#1f4033}
+  html[data-ui-theme="dark"] .badge-state.is-draft{background:#1c2535;color:#9aa8c0;border-color:#2b3648}
+  .sum-value .u{margin-right:2px}
+  @media(max-width:900px){.summary-row{grid-template-columns:1fr}.last-recon{flex-wrap:wrap}}
 </style>
-<header class="page-header recon-head"><div><h1>往来对账</h1><p data-ui-hint>销售、客户退货、拿货、退拿货按完整单据核对；默认选中完整结果集，打印不等于收款或结算。</p></div><div class="page-actions"><a class="btn btn-secondary page-return" href="{{ recon_back_url }}">{{ recon_back_label }}</a></div></header>
+{% set issue = snapshot['issue'] if snapshot else None %}
+{% set issued = issue and issue['is_issued'] %}
+<header class="page-header recon-head"><div><h1>往来对账</h1><p data-ui-hint>销售、客户退货、拿货、退拿货按完整单据核对；出单后，这张纸的期初与期末会冻结进台账。</p></div><div class="page-actions">
+  <a class="btn btn-secondary page-return" href="{{ recon_back_url }}">{{ recon_back_label }}</a>
+  {% if snapshot %}
+  <a id="reconPrint" class="btn btn-outline-primary" href="{{ url_for('accounts.reconciliation_pdf', snapshot_id=snapshot['id']) }}{% if is_desktop %}?desktop_preview=1&amp;return_to={{ return_url|urlencode }}{% endif %}">{{ '重打对账单' if issued else '打印对账单' }}</a>
+  {% if issued %}
+  <form class="recon-action-form" method="post" action="{{ url_for('accounts.reconciliation_unissue', snapshot_id=snapshot['id']) }}" onsubmit="return confirm('撤销出单后这张单回到草稿、冻结金额清空（撤销会留审计记录）。确定撤销？');"><button class="btn btn-outline-danger" type="submit" id="reconUnissueButton">撤销出单</button></form>
+  {% else %}
+  <form class="recon-action-form" method="post" action="{{ url_for('accounts.reconciliation_issue', snapshot_id=snapshot['id']) }}"><button class="btn btn-primary" type="submit" id="reconIssueButton" title="冻结本单的期初 / 本期净变动 / 本期末应收，并记下发单时间">出单</button></form>
+  {% endif %}
+  {% endif %}
+</div></header>
 {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+{% if receipt and receipt != '撤销' %}
+<div class="alert alert-success" role="status" id="reconIssueReceipt">已出单（{{ receipt }}）：期初与期末已冻结进台账，之后改单不会改变这张纸。<a href="{{ ledger_url }}">去台账查看 →</a></div>
+{% elif receipt == '撤销' %}
+<div class="alert alert-success" role="status" id="reconIssueReceipt">已撤销出单：这张单回到草稿，可以改完勾选再重新出单（审计已留痕）。</div>
+{% endif %}
 <form class="recon-filters" method="get" data-inplace action="{{ url_for('accounts.reconciliation') }}">
   <div><label class="form-label" for="reconCustomerInput">往来对象</label>
     <div class="suggest-wrap">
@@ -21,16 +99,78 @@
   <div><label class="form-label" for="reconType">单据类型</label><select class="form-select" id="reconType" name="order_type"><option value="all" {{ 'selected' if order_type_filter == 'all' else '' }}>全部四类交易</option><option value="sale" {{ 'selected' if order_type_filter == 'sale' else '' }}>销售</option><option value="customer_return" {{ 'selected' if order_type_filter in ['return','customer_return'] else '' }}>客户退货</option><option value="purchase" {{ 'selected' if order_type_filter == 'purchase' else '' }}>拿货</option><option value="purchase_return" {{ 'selected' if order_type_filter == 'purchase_return' else '' }}>退拿货</option></select></div>
   <div class="recon-actions"><button class="btn btn-primary" type="submit">查询</button></div>
 </form>
+{% if snapshot and customer_id %}
+{% if issued %}
+{# 出单后：状态条替代「上次对账」条 —— 这时「上次对账」就是这一张，再显示一遍没意义。 #}
+<div class="issue-bar" id="reconIssueBar">
+  <span class="badge-state {{ 'is-confirmed' if issue['status'] == 'confirmed' else 'is-issued' }}">{{ '对方已确认' if issue['status'] == 'confirmed' else '已出单' }}</span>
+  <span class="ib-text">{{ issue['issued_at'][:16] }} 出单 · 期初与期末已冻结 · {% if issue['confirmed_at'] %}对方 {{ issue['confirmed_at'][:16] }} 确认{% else %}尚未确认{% endif %}</span>
+  <span class="ib-right">
+    {% if not issue['confirmed_at'] %}<form class="recon-action-form" method="post" action="{{ url_for('accounts.reconciliation_confirm', snapshot_id=snapshot['id']) }}"><button class="act" type="submit" id="reconConfirmButton">标记「对方已确认」</button></form>{% endif %}
+    <a class="act" href="{{ url_for('accounts.accounts', customer_id=customer_id) }}">查看账款流水</a>
+  </span>
+</div>
+{% else %}
+<div class="last-recon" id="lastReconBar">
+  <span class="lr-tag">上次对账</span>
+  {% if last_issued %}
+  <span class="lr-range" title="{{ last_issued['range_full'] }}">{{ last_issued['start_date'] or '最早' }} → {{ last_issued['end_date'] }}</span>
+  <span class="lr-sep">·</span>
+  <span class="lr-item"><strong>{{ last_issued['issued_at'][5:10] }}</strong> 出单</span>
+  {% if last_issued['status'] == 'confirmed' %}<span class="badge-state is-confirmed">对方已确认</span>{% endif %}
+  {% else %}
+  <span class="lr-never"><strong>还没对过账</strong> · 区间留空就是从最早的单据算起</span>
+  {% endif %}
+  <a class="lr-link" href="{{ ledger_url }}">查看台账 →</a>
+</div>
+{% endif %}
+{% if funds %}
+{% if funds['changed'] %}
+<div class="diff-warn" id="reconDiffWarn" role="alert">
+  <svg class="dw-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+  <div>出单之后这个区间里有单据被改过或作废：纸面按出单时点算，<strong>本期末应收 ¥{{ cents_to_yuan(funds['end_cents']) }}</strong>；按当前数据重算 <strong>¥{{ cents_to_yuan(funds['current_end_cents']) }}</strong>，差 <strong>{{ signed_money(funds['diff_end_cents']) }}</strong>。台账与重打都用冻结值，这个差值只在提醒里出现。</div>
+</div>
+{% endif %}
+<div class="summary-row" id="reconSummary">
+  <div class="sum-card">
+    <div class="sum-label">期初应收{% if funds['start_label_date'] %}<span class="sum-cap">至 {{ funds['start_label_date'] }}</span>{% endif %}</div>
+    <div class="sum-value">{% if funds['start_cents'] < 0 %}−{% endif %}<span class="u">¥</span>{{ cents_to_yuan(funds['start_cents']|abs) }}</div>
+    <div class="sum-foot">{{ '出单时点冻结' if funds['frozen'] else '上次对账的期末数，自动带过来' }}</div>
+  </div>
+  <div class="sum-card">
+    <div class="sum-label">本期净变动{% if funds['frozen'] %}<span class="sum-cap">冻结</span>{% endif %}</div>
+    <div class="sum-value">{{ '+' if funds['net_cents'] > 0 }}{{ '−' if funds['net_cents'] < 0 }}<span class="u">¥</span>{{ cents_to_yuan(funds['net_cents']|abs) }}</div>
+    {% if funds['changed'] %}{# 已出单且数据变了：副行写的是**当前**构成，冻结值由大数字承担，别混成一笔。 #}
+    <div class="sum-foot">按当前：单据 <span class="{{ 'money-neg' if funds['document_cents'] < 0 else 'money-pos' }}">{{ signed_money(funds['document_cents']) }}</span> · 收款 <span class="{{ 'money-pos' if funds['payment_cents'] > 0 else 'money-neg' }}">{{ signed_money(funds['payment_cents']) }}</span></div>
+    <div class="sum-recalc">按当前重算 {{ signed_money(funds['current_net_cents']) }}</div>
+    {% else %}
+    <div class="sum-foot">单据 <span class="{{ 'money-neg' if funds['document_cents'] < 0 else 'money-pos' }}">{{ signed_money(funds['document_cents']) }}</span> · 收款 <span class="{{ 'money-pos' if funds['payment_cents'] > 0 else 'money-neg' }}">{{ signed_money(funds['payment_cents']) }}</span></div>
+    {% endif %}
+  </div>
+  <div class="sum-card">
+    <div class="sum-label">本期末应收{% if funds['frozen'] %}<span class="sum-cap">冻结</span>{% endif %}</div>
+    <div class="sum-value">{% if funds['end_cents'] < 0 %}−{% endif %}<span class="u">¥</span>{{ cents_to_yuan(funds['end_cents']|abs) }}</div>
+    {% if funds['frozen'] %}
+    <div class="sum-foot">之后已收 ¥{{ cents_to_yuan(funds['post_issue_payment_cents']) }} · 当前余额 ¥{{ cents_to_yuan(funds['current_balance_cents']) }}</div>
+    {% if funds['changed'] %}<div class="sum-recalc">按当前重算 ¥{{ cents_to_yuan(funds['current_end_cents']) }}</div>{% endif %}
+    {% else %}
+    <div class="sum-foot">= 期初 + 本期净变动，出单时冻结</div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+{% endif %}
 {% if snapshot %}
 
 <p data-ui-hint class="text-muted" data-refresh-fragment id="reconHint">更换对象、日期或类型后请重新查询，将重置为全结果默认选中。{% if snapshot['scope_version'] == 1 %}当前为旧版销售/客户退货快照；“全部”不包含拿货，重新查询才使用四类范围。{% endif %}</p>
 {% if snapshot['unbound_purchase_count'] %}<div class="alert alert-warning" data-refresh-fragment id="reconUnbound">本日期范围另有 {{ snapshot['unbound_purchase_count'] }} 笔有效历史拿货未关联往来对象，未纳入对账；请人工确认，不从备注推断。</div>{% endif %}
 <div id="reconMessage" role="alert" class="alert alert-warning" hidden></div>
 <section class="recon-panel" data-refresh-fragment id="reconPanel" data-snapshot-url="{{ return_url }}" aria-labelledby="reconResultTitle">
-  <div class="recon-toolbar"><strong id="reconResultTitle">已选 {{ snapshot['selected_count'] }} / 符合条件 {{ snapshot['scope_count'] }} 笔，交易对账净额 ¥{{ cents_to_yuan(snapshot['selected_total_cents']) }}</strong><div class="actions"><button class="btn btn-secondary" type="button" id="selectAll" data-snapshot-id="{{ snapshot['id'] }}">全选</button><button class="btn btn-secondary" type="button" id="clearAll" data-snapshot-id="{{ snapshot['id'] }}">取消全选</button><a id="reconPrint" class="btn btn-primary" href="{{ url_for('accounts.reconciliation_pdf', snapshot_id=snapshot['id']) }}{% if is_desktop %}?desktop_preview=1&amp;return_to={{ return_url|urlencode }}{% endif %}">打印对账单</a></div></div>
+  <div class="recon-toolbar"><strong id="reconResultTitle">已选 {{ snapshot['selected_count'] }} / 符合条件 {{ snapshot['scope_count'] }} 笔，交易对账净额 ¥{{ cents_to_yuan(snapshot['selected_total_cents']) }}</strong><div class="actions"><button class="btn btn-secondary" type="button" id="selectAll" data-snapshot-id="{{ snapshot['id'] }}" {{ 'disabled' if issued else '' }}>全选</button><button class="btn btn-secondary" type="button" id="clearAll" data-snapshot-id="{{ snapshot['id'] }}" {{ 'disabled' if issued else '' }}>取消全选</button></div></div>
   {# 方向由标签承担（（+）/（−）），数值一律取绝对值印正数——否则负向类型会印成「¥-20.00」双符号（2026-10-15 修正，与打印汇总框口径一致）。 #}
   <p>销售（+）¥{{ cents_to_yuan(snapshot['type_totals_cents']['sale']|abs) }} · 客户退货（−）¥{{ cents_to_yuan(snapshot['type_totals_cents']['customer_return']|abs) }} · 拿货（−）¥{{ cents_to_yuan(snapshot['type_totals_cents']['purchase']|abs) }} · 退拿货（+）¥{{ cents_to_yuan(snapshot['type_totals_cents']['purchase_return']|abs) }}</p>
-  {% if snapshot['scope_count'] %}<div id="reconSelection"><div class="table-responsive"><table class="table table-sm recon-table"><thead><tr><th>选择</th><th>日期</th><th>单号</th><th>类型</th><th>本店方向</th><th>整单交易金额</th><th>明细</th></tr></thead><tbody>{% for row in display_rows %}<tr class="{{ 'return-row' if row['total_amount_cents'] < 0 else '' }}"><td><input type="checkbox" name="selected_ids" value="{{ row['id'] }}" {{ 'checked' if row['id'] in snapshot['selected_ids'] else '' }} aria-label="选择 {{ row['order_no'] }}" data-toggle-url="{% if snapshot['scope_version'] == 1 %}{{ url_for('accounts.reconciliation_toggle', snapshot_id=snapshot['id'], order_id=row['id']) }}{% else %}{{ url_for('accounts.reconciliation_document_toggle', snapshot_id=snapshot['id'], document_key=row['id']) }}{% endif %}"></td><td>{{ row['order_date'] }}</td><td>{{ row['order_no'] }}</td><td>{{ row['type_label'] }}</td><td>{{ row['direction'] }}</td><td>¥{{ cents_to_yuan(row['total_amount_cents']) }}</td><td><button type="button" class="btn btn-sm btn-secondary detail-button" data-detail-url="{% if snapshot['scope_version'] == 1 %}{{ url_for('accounts.reconciliation_order_detail', snapshot_id=snapshot['id'], order_id=row['id']) }}{% else %}{{ url_for('accounts.reconciliation_document_detail', snapshot_id=snapshot['id'], order_id=row['id']) }}{% endif %}">查看</button></td></tr>{% endfor %}</tbody></table></div></div><div class="recon-pagination" aria-label="对账结果分页">第 {{ page }} / {{ total_pages }} 页{% if page > 1 %}<a data-inplace href="{{ url_for('accounts.reconciliation', snapshot_id=snapshot['id'], page=page - 1) }}">上一页</a>{% endif %}{% if page < total_pages %}<a data-inplace href="{{ url_for('accounts.reconciliation', snapshot_id=snapshot['id'], page=page + 1) }}">下一页</a>{% endif %}</div>{% else %}<div class="empty-state">当前筛选范围没有可对账的有效单据。</div>{% endif %}
+  {% if snapshot['scope_count'] %}<div id="reconSelection"><div class="table-responsive"><table class="table table-sm recon-table"><thead><tr><th>选择</th><th>日期</th><th>单号</th><th>类型</th><th>本店方向</th><th>整单交易金额</th><th>明细</th></tr></thead><tbody>{% for row in display_rows %}<tr class="{{ 'return-row' if row['total_amount_cents'] < 0 else '' }}"><td><input type="checkbox" name="selected_ids" value="{{ row['id'] }}" {{ 'checked' if row['id'] in snapshot['selected_ids'] else '' }} {{ 'disabled' if issued else '' }} aria-label="选择 {{ row['order_no'] }}" data-toggle-url="{% if snapshot['scope_version'] == 1 %}{{ url_for('accounts.reconciliation_toggle', snapshot_id=snapshot['id'], order_id=row['id']) }}{% else %}{{ url_for('accounts.reconciliation_document_toggle', snapshot_id=snapshot['id'], document_key=row['id']) }}{% endif %}"></td><td>{{ row['order_date'] }}</td><td>{{ row['order_no'] }}</td><td>{{ row['type_label'] }}</td><td>{{ row['direction'] }}</td><td>¥{{ cents_to_yuan(row['total_amount_cents']) }}</td><td><button type="button" class="btn btn-sm btn-secondary detail-button" data-detail-url="{% if snapshot['scope_version'] == 1 %}{{ url_for('accounts.reconciliation_order_detail', snapshot_id=snapshot['id'], order_id=row['id']) }}{% else %}{{ url_for('accounts.reconciliation_document_detail', snapshot_id=snapshot['id'], order_id=row['id']) }}{% endif %}">查看</button></td></tr>{% endfor %}</tbody></table></div></div><div class="recon-pagination" aria-label="对账结果分页">第 {{ page }} / {{ total_pages }} 页{% if page > 1 %}<a data-inplace href="{{ url_for('accounts.reconciliation', snapshot_id=snapshot['id'], page=page - 1) }}">上一页</a>{% endif %}{% if page < total_pages %}<a data-inplace href="{{ url_for('accounts.reconciliation', snapshot_id=snapshot['id'], page=page + 1) }}">下一页</a>{% endif %}</div>{% else %}<div class="empty-state">当前筛选范围没有可对账的有效单据。</div>{% endif %}
+  <p data-ui-hint class="recon-hint" id="reconPanelHint">{% if issued %}已出单的单不允许改勾选；要改就「撤销出单」，改完重新出单（撤销留审计记录）。{% else %}打印不等于收款或结算；「出单」只做一件事：把这版的期初 / 净变动 / 期末冻结进台账，之后改单也能对得上。{% endif %}</p>
 </section>
 <script>
 (() => {
@@ -75,17 +215,20 @@
     if (printLink) { if (!guard()) event.preventDefault(); return; }
     const box = event.target.closest('#reconSelection input[name="selected_ids"]');
     if (box) {
+      if (box.disabled) return;   // 已出单：勾选被禁用，不发任何请求
       const success = await post(box.dataset.toggleUrl, new URLSearchParams({selected: box.checked ? '1' : '0'}));
       if (!success) box.checked = !box.checked;
       return;
     }
     const all = event.target.closest('#selectAll');
     if (all) {
+      if (all.disabled) return;
       await post(`/accounts/reconciliation/select/${all.dataset.snapshotId}`, new URLSearchParams({mode:'all'}));
       return;
     }
     const none = event.target.closest('#clearAll');
     if (none) {
+      if (none.disabled) return;
       await post(`/accounts/reconciliation/select/${none.dataset.snapshotId}`, new URLSearchParams({mode:'explicit'}));
       return;
     }

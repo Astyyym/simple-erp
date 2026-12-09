@@ -144,6 +144,8 @@ def test_view_options_row_keeps_cap_and_chips_together_on_both_pages():
     决策变更（2026-10-24）：用户要求与手机端一致，排序 chip 从 1 个变 2 个
     （商品页「按拼音排序 / 价格」、客户页「按拼音排序 / 欠款」）+ 一个方向箭头，
     所以 `btn-sm` 计数从 3 变 5（2 个档案筛选 + 2 个排序 + 1 个方向）。
+    决策变更（2026-12-08 对账台账）：客户页档案筛选加第三档「欠款待对账」
+    （与「待补全」同排），客户页因此是 6 个；商品页没有对账概念，仍是 5 个。
     """
     for path in PAGES:
         bar = _html(path).split('class="list-view-options"', 1)[1].split("</div>", 1)[0]
@@ -153,7 +155,11 @@ def test_view_options_row_keeps_cap_and_chips_together_on_both_pages():
             assert label in bar, f"{path} 缺少 {label}"
         # 排序第二档两页不同：商品是「价格」、客户是「欠款」（各自与手机端对应）。
         assert ("价格" if path.startswith("/products") else "欠款") in bar, path
-        assert bar.count("btn-sm") == 5, path
+        if path.startswith("/customers"):
+            assert "欠款待对账" in bar, path
+            assert bar.count("btn-sm") == 6, path
+        else:
+            assert bar.count("btn-sm") == 5, path
 
 
 def _legend(html: str) -> str:

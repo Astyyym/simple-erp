@@ -77,10 +77,17 @@
   <button class="btn btn-danger" type="button" onclick="submitSelected('bulkCustomersForm','确认删除选中的客户吗？')">删除选中</button>
   <div class="list-view-options">
     <span class="list-view-cap">档案筛选：</span>
-    <a class="btn btn-sm {{ 'btn-primary' if quality != 'todo' else 'btn-outline-secondary' }}" data-inplace
+    <a class="btn btn-sm {{ 'btn-primary' if not quality else 'btn-outline-secondary' }}" data-inplace
        href="/customers/?{{ _q }}{{ _sortq }}{{ _orderq }}">全部</a>
     <a class="btn btn-sm {{ 'btn-primary' if quality == 'todo' else 'btn-outline-secondary' }}" data-inplace
        href="/customers/?{{ _q }}quality=todo&amp;{{ _sortq }}{{ _orderq }}">待补全{% if todo_count %}（{{ todo_count }}）{% endif %}</a>
+    {# 2026-12-08「欠款待对账」：与「待补全」同排，都是「哪些客户需要处理」的筛选。
+       口径 = **有欠款**（余额 > 0）且（从未对账 或 上次截止日距今严格超过 30 天）。
+       该收的钱一分没有的（余额 ≤ 0）不进这个筛选 —— 先把钱要回来，不是先对账。
+       数字是全库口径，不是当前这页结果。 #}
+    <a class="btn btn-sm {{ 'btn-primary' if quality == 'stale' else 'btn-outline-secondary' }}" data-inplace
+       id="customerStaleFilter"
+       href="/customers/?{{ _q }}quality=stale&amp;{{ _sortq }}{{ _orderq }}">欠款待对账{% if stale_count %}（{{ stale_count }}）{% endif %}</a>
     <span class="list-view-sep" aria-hidden="true"></span>
     <a class="btn btn-sm {{ 'btn-primary' if sort == 'pinyin' else 'btn-outline-secondary' }}" data-inplace
        href="/customers/?{{ _q }}{{ _qual }}sort=pinyin">按拼音排序</a>
@@ -105,21 +112,28 @@
 <section id="customersResults" data-refresh-fragment>
 {% if truncated %}<div class="alert alert-warning py-2 mb-2" role="status"><strong>列表已截断</strong>（仅显示前 200 条）。迁移后客户可能很多，请用上方搜索缩小范围，**不要据此认为数据丢失**。</div>{% endif %}
 <form id="bulkCustomersForm" method="post" action="/customers/bulk_delete"></form>
-<table class="table align-middle stable-table">
-  {# 列宽（2026-10-24 随「期初 → 欠款」一起调）：欠款列 100→124px、来源列 90→104px。
-     实测（1440 视口）欠款 `¥6229.80` 需要 127px 而只有 110px、来源「手工新建」需要 98px
-     而只有 90px —— 两列都被 ellipsis 截成「¥6229....」「手工...」。
-     地址是长文本（靠 title 悬停看全，历史口径），让出 40px 给这两个一眼要读的列。 #}
-  <colgroup><col style="width:44px"><col style="width:21.5%"><col style="width:14.5%"><col style="width:21.5%"><col style="width:128px"><col style="width:104px"><col style="width:190px"></colgroup>
+<table class="table align-middle stable-table" style="min-width:1000px">
+  {# 列宽（2026-12-08「来源」换成「上次对账」后按设计稿重定，欠款列实测加宽）：
+     44 / 18% / 142 / auto / 150 / 136 / 176。
+     「来源」那一列被拿掉了 —— 它在客户详情「档案」卡里已经有了，把宽度让给地址；
+     「上次对账」136px 刚好放得下 `11-30 8 天`（悬停看完整日期）。
+     欠款 124 → 150px：真页实测 `¥-25853.40` 在 124px 下被截成 `¥-25853...`
+     （负数多一个符号位，5 位数 + 两位小数就要 140px 左右），右对齐也救不了。
+     1024 宽下 7 列放不下：整表 min-width:1000px 交给容器横向滚动，
+     不把电话/地址裁成省略号（与单据管理 min-width:800px 同一做法）。 #}
+  <colgroup><col style="width:44px"><col style="width:18%"><col style="width:142px"><col><col style="width:150px"><col style="width:136px"><col style="width:176px"></colgroup>
   {# 2026-10-24 用户要求：「期初」列改为「欠款」（与手机端一致）。
      正数 = 客户欠我（绿），负数 = 我欠客户 / 多付（红）；0 保持中性色。
      口径 = 当前欠款（期初 + 销售/退货 + 调整 − 收款 − 拿货 + 退拿货），
      与账款管理页同一套加减法，见 routes/customers.py:_customer_balance_map。 #}
-  <thead><tr><th class="selection-cell"><input type="checkbox" onclick="toggleAll(this,'ids')"></th><th>名称</th><th>电话</th><th>地址</th><th>欠款</th><th>来源</th><th class="action-cell">操作</th></tr></thead>
+  {# 2026-12-08：列表「来源」列换成「上次对账」（来源在客户详情「档案」卡里已有）。
+     这一列回答的是柜台每天都要问的那句话：这家上次对到哪天、该不该再出单了。 #}
+  <thead><tr><th class="selection-cell"><input type="checkbox" onclick="toggleAll(this,'ids')"></th><th>名称</th><th>电话</th><th>地址</th><th>欠款</th><th>上次对账</th><th class="action-cell">操作</th></tr></thead>
   <tbody>
   {% for c in customers %}
   <tr>
-    <td class="selection-cell"><input form="bulkCustomersForm" type="checkbox" name="ids" value="{{c.id}}"></td>{# B14/C11：名称此前是纯文本，点不动；现在整列指向只读详情页（保留 title 看全名，列宽不变）。 #}<td title="{{c.name}}"><a class="customer-name-link" href="/customers/{{c.id}}" title="{{c.name}}">{{c.name}}</a>{% if customer_needs_completion(c) %}<span class="badge text-bg-warning ms-1" title="缺联系方式：请补全电话或地址，便于后续对账联系">待补全</span>{% endif %}</td><td title="{{c.phone}}">{{c.phone}}</td><td title="{{c.address}}">{{c.address}}</td><td><span class="customer-balance {{ 'is-owed' if c.balance_cents > 0 else ('is-overpaid' if c.balance_cents < 0 else '') }}" title="{{ '客户欠我 ' if c.balance_cents > 0 else ('我欠客户 ' if c.balance_cents < 0 else '已结清') }}">¥{{cents_to_yuan(c.balance_cents)}}</span></td><td>{{ origin_label(c.origin) }}</td>
+    <td class="selection-cell"><input form="bulkCustomersForm" type="checkbox" name="ids" value="{{c.id}}"></td>{# B14/C11：名称此前是纯文本，点不动；现在整列指向只读详情页（保留 title 看全名，列宽不变）。 #}<td title="{{c.name}}"><a class="customer-name-link" href="/customers/{{c.id}}" title="{{c.name}}">{{c.name}}</a>{% if customer_needs_completion(c) %}<span class="badge text-bg-warning ms-1" title="缺联系方式：请补全电话或地址，便于后续对账联系">待补全</span>{% endif %}</td><td title="{{c.phone}}">{{c.phone}}</td><td title="{{c.address}}">{{c.address}}</td><td><span class="customer-balance {{ 'is-owed' if c.balance_cents > 0 else ('is-overpaid' if c.balance_cents < 0 else '') }}" title="{{ '客户欠我 ' if c.balance_cents > 0 else ('我欠客户 ' if c.balance_cents < 0 else '已结清') }}">¥{{cents_to_yuan(c.balance_cents)}}</span></td>{# 上次对账：`11-30 8 天`，完整日期放 title。
+   从未对账：零欠款灰字、有欠款警示色；有截止日且 >30 天：天数警示色。 #}<td class="last-recon-cell{% if c.last_recon_stale %} is-stale{% endif %}{% if not c.last_recon_end %} is-never{% endif %}"{% if c.last_recon_end %} title="上次对账截止 {{ c.last_recon_end }}{% if c.last_recon_days is not none %}（{{ c.last_recon_days }} 天前）{% endif %}"{% else %} title="这个客户还没有出过对账单"{% endif %}>{% if c.last_recon_end %}{{ c.last_recon_end[5:] }}<span class="days">{{ c.last_recon_days }} 天</span>{% else %}从未对账{% endif %}</td>
     {# A5/B3：删除前必须说清「删掉的是多少钱、多少张单」——文案由服务端拼好放进 data 属性，
        页面脚本只负责弹出来，不给前端另算一套数字的机会（单据数见 routes/customers.py
        `_customer_document_count_map`）。 #}
@@ -145,6 +159,17 @@
   .stable-table .customer-name-link{display:inline-block;max-width:100%;color:inherit;text-decoration:none;vertical-align:bottom}
   .stable-table .customer-name-link:hover,
   .stable-table .customer-name-link:focus-visible{color:var(--erp-primary);text-decoration:underline}
+  /* 2026-12-08「上次对账」列（设计稿 .last-recon-cell）：`11-30` + 后缀天数。
+     从未对账 = 灰字（本来就没有天数；它是否进「欠款待对账」由 chip 口径决定）；
+     有截止日且超过 30 天 = 天数用警示色加粗（日期本身仍是正文色，免得整格都在喊）。
+     阈值来自 routes/customers.py:STALE_RECON_DAYS。 */
+  .last-recon-cell{color:var(--erp-ink);font-variant-numeric:tabular-nums}
+  .last-recon-cell .days{color:var(--erp-muted);margin-left:6px;font-size:12.5px}
+  .last-recon-cell.is-stale .days{color:var(--erp-warn);font-weight:600}
+  .last-recon-cell.is-never{color:var(--erp-muted)}
+  /* 从未对账 **且有欠款**：没有天数可标，整格用警示色（用户 2026-12-08 要求）。
+     零欠款/多付的「从未对账」仍保持灰字 —— 它只是没记录，不是该催的账。 */
+  .last-recon-cell.is-never.is-stale{color:var(--erp-warn);font-weight:600}
 </style>
 <script src="{{ url_for('static', filename='order-entry-common.js') }}?v=5"></script>
 <script>

@@ -97,8 +97,17 @@
   @media(max-width:420px) { .account-filter { grid-template-columns:1fr; }.customer-field { grid-column:auto; }.entry-form { grid-template-columns:1fr 1fr; }.entry-form .field:first-child { grid-column:1/-1; }.entry-form .btn { grid-column:2;justify-self:end; } }
 </style>
 
-<h2>账款管理</h2>
-<p data-ui-hint class="account-subtitle">当前余额与筛选期间发生额分开展示；销售、退货、拿货、退拿货、收款和调整统一留在客户往来流水中。</p>
+{# 2026-12-08：页头加「对账台账」入口。台账不占侧栏位（它是账款模块的第三层页面），
+   但对账做完要能一眼回到「打过哪些单」，所以在页头直接给一个按钮。 #}
+<header class="page-header">
+  <div>
+    <h2>账款管理</h2>
+    <p data-ui-hint class="account-subtitle">当前余额与筛选期间发生额分开展示；销售、退货、拿货、退拿货、收款和调整统一留在客户往来流水中。</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-outline-primary" id="reconLedgerEntryLink" href="{{ url_for('accounts.reconciliations') }}">对账台账</a>
+  </div>
+</header>
 {# 应收合计（2026-12-07，B9）：正数余额求和，负数余额（我欠对方）不计入应收。
    口径 = 账户服务 `customer_balance_map()`，与下方余额表 / 流水 #currentBalance 同一套加减法。 #}
 <p class="account-receivable" id="receivableTotal">

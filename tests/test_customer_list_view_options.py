@@ -60,6 +60,8 @@ def test_view_options_live_in_the_batch_bar_next_to_bulk_delete():
     再加一个正倒序箭头 → 排序类从 1 个变 3 个（拼音 / 欠款 / 方向），
     档案筛选仍是 2 个（全部 / 待补全），合计 4 个 data-inplace 链接。
     方向箭头在没选排序依据时是**置灰的 span**（不是链接），所以不计入。
+    2026-12-08 对账台账：档案筛选加第三档「欠款待对账」→ 合计 5 个
+    （全部 / 待补全 / 欠款待对账 / 按拼音排序 / 欠款）。
     """
     init_db()
     html = create_app().test_client().get("/customers/").get_data(as_text=True)
@@ -67,9 +69,9 @@ def test_view_options_live_in_the_batch_bar_next_to_bulk_delete():
     assert "data-refresh-fragment" in html.split('class="list-batch-bar"', 1)[1][:160]
     bar = html.split('class="list-batch-bar"', 1)[1].split('<p class="list-legend"', 1)[0]
     assert "删除选中" in bar
-    for label in ("档案筛选", "全部", "待补全", "按拼音排序", "欠款"):
+    for label in ("档案筛选", "全部", "待补全", "欠款待对账", "按拼音排序", "欠款"):
         assert label in bar, label
-    assert bar.count("data-inplace") == 4, "全部 / 待补全 / 按拼音排序 / 欠款 都要走就地刷新"
+    assert bar.count("data-inplace") == 5, "全部 / 待补全 / 超过 30 天 / 拼音 / 欠款 都要走就地刷新"
     assert 'class="list-view-options"' in bar
     assert 'list-sort-dir' in bar
     sorted_bar = create_app().test_client().get("/customers/?sort=debt").get_data(as_text=True)

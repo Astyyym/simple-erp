@@ -37,6 +37,22 @@
   .doc-status { color:var(--erp-muted);font-size:12px; }
   .doc-row.is-void .doc-no, .doc-row.is-void .doc-amount { color:var(--erp-muted);text-decoration:line-through; }
   .customer-empty { margin:0;padding:16px 2px;color:var(--erp-muted);font-size:13px; }
+  /* 最近对账（2026-12-08，设计稿 .recon-row）：区间吃剩余宽度，金额/时间/状态/已收按内容定宽。
+     风格与上面「最近单据」同一张 .doc-table，不另起一套表格样式。 */
+  .doc-row.recon-row { grid-template-columns:minmax(180px,1fr) 130px 150px 124px 110px; }
+  .doc-range { font-variant-numeric:tabular-nums; }
+  .recon-links { display:flex;gap:14px;margin-top:12px;justify-content:flex-end; }
+  .act { background:none;border:0;padding:0;color:var(--erp-primary);font-size:13px;font-weight:600;cursor:pointer;
+         font-family:inherit;text-decoration:none; }
+  .act:hover { text-decoration:underline; }
+  .recon-state { display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:4px;font-size:12px;
+                 font-weight:650;letter-spacing:.02em;white-space:nowrap; }
+  .recon-state--issued { background:#eff6ff;color:#1d4ed8;border:1px solid #c9dcff; }
+  .recon-state--confirmed { background:#ecfdf3;color:#17803d;border:1px solid #a7f3d0; }
+  .recon-state--draft { background:var(--erp-surface-soft);color:var(--erp-muted);border:1px solid var(--erp-border); }
+  html[data-ui-theme="dark"] .recon-state--issued { background:#1e293b;color:#93c5fd;border-color:#2b3648; }
+  html[data-ui-theme="dark"] .recon-state--confirmed { background:#14291f;color:#6ee7b7;border-color:#1f4033; }
+  html[data-ui-theme="dark"] .recon-state--draft { background:#1c2535;color:#9aa8c0;border-color:#2b3648; }
   .price-table td.numeric-cell { text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap; }
   .customer-note { margin-top:10px;color:var(--erp-muted);font-size:12px; }
 </style>
@@ -104,6 +120,39 @@
       <div class="customer-stat-cap">销售 / 退货 / 拿货 / 退拿货，不含回收站里的</div>
     </div>
   </section>
+
+  {# 2.5 最近 3 次对账（2026-12-08）：只列**已出单**的记录，每行点进那张单。
+     数字全部是出单时点冻结的纸面值 —— 与对账台账同一份数据，不在这里另算。 #}
+  <section class="card"><div class="card-body">
+    <div class="card-head">
+      <h3>最近对账</h3>
+      <span class="card-cap">最多 {{ recon_limit }} 次 · 出单时点冻结</span>
+    </div>
+    {% if recent_reconciliations %}
+    <div class="doc-table" id="customerReconciliations" role="list">
+      <div class="doc-row recon-row doc-head" aria-hidden="true">
+        <span>对账区间</span><span style="text-align:right">本期末应收</span><span>出单时间</span><span>状态</span><span style="text-align:right">之后已收</span>
+      </div>
+      {% for reconciliation in recent_reconciliations %}
+      <a class="doc-row recon-row" role="listitem" id="customerReconciliation{{ reconciliation.id }}"
+         href="/accounts/reconciliation?snapshot_id={{ reconciliation.id }}"
+         title="打开这一张对账单（{{ reconciliation.range_full }}）">
+        <span class="doc-range">{{ reconciliation.range_short }}</span>
+        <span class="doc-amount">{{ money(reconciliation.end_balance_cents) if reconciliation.end_balance_cents is not none else '—' }}</span>
+        <span class="doc-status">{{ reconciliation.issued_at[:16] }}</span>
+        <span><span class="recon-state recon-state--{{ reconciliation.status }}">{{ reconciliation.status_label }}</span></span>
+        <span class="doc-amount">{{ money(reconciliation.post_issue_payment_cents) }}</span>
+      </a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="customer-empty" id="customerReconciliationsEmpty">还没有出过对账单 · 到「往来对账」核对完点一次「出单」之后，这里按出单时间倒序列出</p>
+    {% endif %}
+    <div class="recon-links">
+      <a class="act" href="/accounts/reconciliations" id="customerReconciliationLedgerLink">查看全部台账</a>
+      <a class="act" href="/accounts/reconciliation?customer_id={{ customer.id }}" id="customerReconciliationNewLink">去对账</a>
+    </div>
+  </div></section>
 
   {# 3. 最近 5 张单据：整行可点 → 该单据的只读详情页（四类各自的详情地址）。 #}
   <section class="card"><div class="card-body">

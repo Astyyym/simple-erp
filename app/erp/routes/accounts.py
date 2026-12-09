@@ -17,11 +17,22 @@ from erp.services.accounting import (
     void_adjustment as void_adjustment_record,
 )
 from erp.services.reconciliation import (
+    ISSUE_STATUS_LABELS,
+    confirm_snapshot,
     create_reconciliation_snapshot,
+    default_reconciliation_range,
     get_reconciliation_order_detail,
     get_reconciliation_print_context,
     get_reconciliation_snapshot,
+    get_snapshot_issue,
+    issue_snapshot,
+    issue_status,
+    last_issued_for_customer,
+    list_issued_snapshots,
+    short_range,
+    snapshot_funds,
     toggle_reconciliation_selection,
+    unissue_snapshot,
     update_reconciliation_selection,
 )
 from erp.utils.errors import error_response, not_found, RecordNotFound
@@ -430,6 +441,13 @@ def reconciliation():
     page_size = 50
     error = ""
     snapshot = None
+    # 默认区间（2026-12-08）：**只给客户、没给日期**时（从账款页 / 客户列表点过来）
+    # 自动带出「上次已出单 end_date + 1 → 上一自然月末」，不用翻纸去回忆对到哪天。
+    # 用户显式提交了 start_date / end_date（含两个都清空 = 要看全历史）就一律尊重，
+    # 这里只在两个参数都不在 query 里时才动手。
+    dates_given = "start_date" in request.args or "end_date" in request.args
+    if customer_id and not snapshot_id and not dates_given:
+        start_date, end_date = default_reconciliation_range(customer_id)
     if snapshot_id:
         try:
             snapshot = get_reconciliation_snapshot(snapshot_id)
@@ -455,6 +473,26 @@ def reconciliation():
         start = (page - 1) * page_size
         display_rows = snapshot["rows"][start : start + page_size]
     customer_name = next((row["name"] for row in customers if row["id"] == customer_id), "")
+    # 三数卡（期初 / 本期净变动 / 本期末应收）+ 冻结值与「按当前数据重算」的差额。
+    # 数字全部来自 services.accounting.get_customer_account_ledger()，这里只取。
+    funds = snapshot_funds(snapshot["id"]) if snapshot else None
+    # 「上次对账」提示条：排除当前这张快照（它自己就是「这次」）。
+    last_issued = (
+        last_issued_for_customer(customer_id, exclude_snapshot_id=snapshot["id"])
+        if customer_id else None
+    )
+    if last_issued:
+        last_issued["range_short"], last_issued["range_full"] = short_range(
+            last_issued.get("start_date") or "", last_issued.get("end_date") or ""
+        )
+        last_issued["status"] = issue_status(last_issued.get("issued_at"), last_issued.get("confirmed_at"))
+        last_issued["status_label"] = ISSUE_STATUS_LABELS[last_issued["status"]]
+    # 出单/撤销回执：按 query 参数显示，不再自动开新窗口（用户要求：回到本页看回执）。
+    receipt = ""
+    if request.args.get("issued") == "1" and snapshot and funds and funds["issue"]["issued_at"]:
+        receipt = funds["issue"]["issued_at"]
+    elif request.args.get("unissued") == "1":
+        receipt = "撤销"
     return render_template(
         "accounts/reconciliation.html",
         customers=customers,
@@ -469,6 +507,10 @@ def reconciliation():
         display_rows=display_rows,
         page=page,
         total_pages=total_pages,
+        funds=funds,
+        last_issued=last_issued,
+        receipt=receipt,
+        ledger_url=url_for("accounts.reconciliations"),
         recon_back_url=url_for(
             "accounts.accounts",
             customer_id=customer_id or None,
@@ -481,6 +523,118 @@ def reconciliation():
             if request.args.get("snapshot_id", type=int) == snapshot_id and request.args.get("page", 1, type=int) == page
             else url_for("accounts.reconciliation", snapshot_id=snapshot_id, page=page)
         ) if snapshot else "",
+    ), (400 if error else 200)
+
+
+# ── 对账台账的三个动作（2026-12-08）──────────────────────────────────────────
+# 出单 = 冻结三数 + 写 issued_at；确认 = 只写 confirmed_at；撤销 = 清回草稿并留审计。
+# 三个动作都 POST + redirect 回原页：出单后用户要看到回执（含出单时间），
+# 不自动弹打印窗口（用户明确要求「不自动开新窗口」）。
+
+@accounts_bp.post("/reconciliation/<int:snapshot_id>/issue")
+def reconciliation_issue(snapshot_id: int):
+    try:
+        issue_snapshot(snapshot_id, note=request.form.get("note", ""))
+    except RecordNotFound as exc:
+        return not_found(str(exc), back_url=url_for("accounts.reconciliation"))
+    except ValueError as exc:
+        return error_response(
+            str(exc), title="对账单未能出单",
+            back_url=url_for("accounts.reconciliation", snapshot_id=snapshot_id),
+        )
+    return redirect(url_for("accounts.reconciliation", snapshot_id=snapshot_id, issued=1))
+
+
+@accounts_bp.post("/reconciliation/<int:snapshot_id>/confirm")
+def reconciliation_confirm(snapshot_id: int):
+    try:
+        confirm_snapshot(snapshot_id, note=request.form.get("note", ""))
+    except RecordNotFound as exc:
+        return not_found(str(exc), back_url=url_for("accounts.reconciliation"))
+    except ValueError as exc:
+        return error_response(
+            str(exc), title="未能标记「对方已确认」",
+            back_url=url_for("accounts.reconciliation", snapshot_id=snapshot_id),
+        )
+    return redirect(url_for("accounts.reconciliation", snapshot_id=snapshot_id))
+
+
+@accounts_bp.post("/reconciliation/<int:snapshot_id>/unissue")
+def reconciliation_unissue(snapshot_id: int):
+    try:
+        info = get_snapshot_issue(snapshot_id)
+        unissue_snapshot(snapshot_id, reason=request.form.get("reason", ""))
+    except RecordNotFound as exc:
+        return not_found(str(exc), back_url=url_for("accounts.reconciliation"))
+    except ValueError as exc:
+        return error_response(
+            str(exc), title="未能撤销出单",
+            back_url=url_for("accounts.reconciliation", snapshot_id=snapshot_id),
+        )
+    # 撤销后这条又变回草稿，而草稿只认「指纹一致」的快照：区间里有单据被改过时，
+    # 打开 snapshot_id 会直接 400「查询结果已变化」。所以按区间重新查询（会建/复用
+    # 一条与当前数据一致的新草稿），用户落地即可看到最新数字、改完再出单。
+    return redirect(url_for(
+        "accounts.reconciliation",
+        customer_id=info["customer_id"],
+        start_date=info["start_date"] or None,
+        end_date=info["end_date"] or None,
+        order_type=info["order_type_filter"],
+        unissued=1,
+    ))
+
+
+RECON_LEDGER_PAGE_SIZE = 50
+
+
+@accounts_bp.get("/reconciliations")
+def reconciliations():
+    """对账台账列表：只列出过单的记录（草稿需显式切换状态才看得到）。
+
+    8 列、出单时间倒序、分页 50；「查看」跳回原有对账页（这里不复制勾选与明细），
+    「重打」走既有 PDF 路由，「撤销」只清台账字段并留审计。
+    """
+    # 默认「全部出单」：确认完一张不能让它从列表里消失（2026-12-08 修正）。
+    status = request.args.get("status", "all").strip() or "all"
+    if status not in ("issued", "confirmed", "draft", "all"):
+        status = "all"
+    customer_query = request.args.get("customer", "").strip()
+    start_date = request.args.get("start_date", "").strip()
+    end_date = request.args.get("end_date", "").strip()
+    page = max(request.args.get("page", 1, type=int), 1)
+    error = ""
+    listing = {
+        "rows": [], "total": 0, "page": 1, "total_pages": 1,
+        "limit": RECON_LEDGER_PAGE_SIZE, "offset": 0, "status": status,
+    }
+    try:
+        listing = list_issued_snapshots(
+            customer_query, status, start_date, end_date,
+            limit=RECON_LEDGER_PAGE_SIZE, offset=(page - 1) * RECON_LEDGER_PAGE_SIZE,
+        )
+    except ValueError as exc:
+        error = str(exc)
+    page = listing["page"]
+    return render_template(
+        "accounts/reconciliations.html",
+        listing=listing,
+        rows=listing["rows"],
+        error=error,
+        status=listing["status"],
+        statuses=[
+            ("all", "全部出单"),
+            ("issued", "待确认"),
+            ("confirmed", "对方已确认"),
+            ("draft", "草稿"),
+        ],
+        customer_query=customer_query,
+        start_date=start_date,
+        end_date=end_date,
+        page=page,
+        total_pages=listing["total_pages"],
+        total=listing["total"],
+        cents_to_yuan=cents_to_yuan,
+        back_url=url_for("accounts.accounts"),
     ), (400 if error else 200)
 
 

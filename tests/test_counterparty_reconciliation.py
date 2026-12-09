@@ -199,7 +199,13 @@ def test_legacy_snapshot_migration_is_byte_preserving_orders_only_and_retryable(
     assert conn.execute("SELECT name FROM sqlite_master WHERE name='reconciliation_snapshots_v1'").fetchone() is None
     with conn: db.apply_schema(conn)
     with conn: db.apply_schema(conn)
-    assert tuple(conn.execute('SELECT * FROM reconciliation_snapshots').fetchone()) == (*old,1)
+    # 2026-12-08 对账台账：迁移多出 6 列（issued_at / confirmed_at / 三个冻结金额 /
+    # issue_note），**旧行原值一字不动**，新列一律「从未出单」。断言整行等于
+    # 「原值 + scope_version + 6 列空值」，同时钉住「升级不丢数据」与「幂等」。
+    migrated = tuple(conn.execute('SELECT * FROM reconciliation_snapshots').fetchone())
+    assert migrated[:len(old)] == old
+    assert migrated[len(old)] == 1
+    assert migrated[len(old) + 1:] == (None, None, None, None, None, '')
     assert conn.execute('SELECT COUNT(*) FROM schema_version WHERE version=16').fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name='reconciliation_snapshots'").fetchone()[0] == 2
     conn.close()

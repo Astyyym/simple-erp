@@ -88,7 +88,10 @@ td.col-doc-total{background:#dce9f8;color:#0f2b46;font-weight:700;text-align:rig
 {% set post_period_cents = funds.current_balance_cents - funds.end_balance_cents %}
 <div class="footnote">正数=对方欠本店，负数=本店欠对方；拿货=本店从对方进货，冲减应收。<br>
 {% if post_period_cents %}截止日（{{ snapshot.end_date }}）之后另有 {{ '+' if post_period_cents > 0 }}{{ '−' if post_period_cents < 0 }}¥{{ cents_to_yuan(post_period_cents|abs) }} 变动，当前余额（全部日期）= {{ '−' if funds.current_balance_cents < 0 }}¥{{ cents_to_yuan(funds.current_balance_cents|abs) }}。<br>{% endif %}
-「流水总额」只合计上方单据，「汇总」再加资金流水合计；上方的「本期末应收」是本张纸的结论。</div>
+「流水总额」只合计上方单据，「汇总」再加资金流水合计；上方的「本期末应收」是本张纸的结论。
+{# 2026-12-08 台账：出单后的重打都要印出「哪天出单」。若出单之后区间内单据被改过，
+   明细只能是当前数据，而汇总是冻结值 —— 这件事必须印在纸上，不能只留在屏幕里。 #}
+{% if snapshot.issued_at %}<br>本单原于 {{ snapshot.issued_at[:16] }} 出单，期初与期末为出单时点冻结值。{% if funds.scope_changed %}此后区间内有单据被修改或作废，上方明细为当前数据，汇总仍是出单时点的数。{% endif %}{% endif %}</div>
 </div>
 
 <table><colgroup><col><col style="width:15mm"><col style="width:12mm"><col style="width:20mm"><col style="width:22mm"><col style="width:26mm"></colgroup>

@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{#
+  对账台账（/accounts/reconciliations）—— 2026-12-08 新增页。
+  只做三件事：列出过单的记录、跳回原对账页查看、重打 / 撤销。
+  这里**不复制**勾选与明细（那在对账页），也不新增侧栏项：入口是
+  「账款管理 → 往来对账 → 查看台账 →」与账款管理页页头的「对账台账」按钮。
+  数字全部是出单时点冻结的纸面值；「当前余额」是今天的全历史余额（与账款页同源）。
+#}
+{% block content %}
+<style>
+  .ledger-filters{display:grid;grid-template-columns:1.4fr auto 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:14px;
+    padding:18px;border:1px solid var(--erp-glass-border);border-radius:var(--erp-radius);background:var(--erp-glass-bg);box-shadow:var(--erp-glass-shadow)}
+  .ledger-filters>*{min-width:0}
+  .status-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-height:40px}
+  .chip{display:inline-flex;align-items:center;height:34px;padding:0 12px;border:1px solid var(--erp-border-strong);border-radius:6px;
+    background:var(--erp-surface);color:var(--erp-ink);font-size:13px;text-decoration:none;white-space:nowrap}
+  .chip.on{background:var(--erp-primary);border-color:var(--erp-primary);color:#fff;font-weight:600}
+  /* 8 列：单元格内边距收到 12px，1440 视口下不横向滚动（设计稿实测总宽 1036px）。 */
+  .ledger-table th,.ledger-table td{padding-left:12px;padding-right:12px}
+  /* base.html 的 .stable-table .action-cell 是 200px（单据/商品页 4 个动作要用），
+     台账只有 3 个动作，按设计稿收到 144px —— 否则 8 列一起横向滚动。 */
+  .ledger-table .action-cell,.ledger-table th.action-cell{width:144px;min-width:144px}
+  .ledger-table th.amount,.ledger-table td.amount{text-align:right}
+  .ledger-table td.amount{font-variant-numeric:tabular-nums}
+  .ledger-table td.strong-amount{font-weight:650}
+  .ledger-table .range-cell{font-variant-numeric:tabular-nums}
+  .badge-state{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:4px;font-size:12px;font-weight:650;letter-spacing:.02em;white-space:nowrap}
+  .badge-state.is-issued{background:#eff6ff;color:#1d4ed8;border:1px solid #c9dcff}
+  .badge-state.is-confirmed{background:#ecfdf3;color:#17803d;border:1px solid #a7f3d0}
+  .badge-state.is-draft{background:var(--erp-surface-soft);color:var(--erp-muted);border:1px solid var(--erp-border)}
+  html[data-ui-theme="dark"] .badge-state.is-issued{background:#1e293b;color:#93c5fd;border-color:#2b3648}
+  html[data-ui-theme="dark"] .badge-state.is-confirmed{background:#14291f;color:#6ee7b7;border-color:#1f4033}
+  html[data-ui-theme="dark"] .badge-state.is-draft{background:#1c2535;color:#9aa8c0;border-color:#2b3648}
+  .recon-pagination{margin-top:12px;display:flex;justify-content:flex-end;gap:16px;align-items:center;color:var(--erp-muted);font-size:13px}
+  .recon-pagination a{color:var(--erp-primary);text-decoration:none}
+  .ledger-note{margin-top:10px;padding:10px 14px;border:1px dashed var(--erp-border);border-radius:8px;color:var(--erp-muted);font-size:12.5px;line-height:1.6}
+  .table-responsive{width:100%;overflow-x:auto;border-radius:var(--erp-radius)}
+  @media(max-width:1100px){.ledger-filters{grid-template-columns:1fr 1fr}.ledger-filters .recon-actions{grid-column:1/-1}}
+</style>
+{% macro money_unsigned(value) -%}{% if value is none %}—{% else %}{{ '−' if value < 0 }}¥{{ cents_to_yuan(value|abs) }}{% endif %}{%- endmacro %}
+<header class="page-header">
+  <div>
+    <h1>对账台账</h1>
+    <p data-ui-hint class="page-sub">只列出过单的记录；查询产生的草稿不算。数字全部是出单时点冻结的纸面值。</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-secondary page-return" id="reconLedgerBack" href="{{ back_url }}">返回账款管理</a>
+  </div>
+</header>
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+<form class="ledger-filters" method="get" data-inplace action="{{ url_for('accounts.reconciliations') }}">
+  <input type="hidden" name="status" value="{{ status }}">
+  <div>
+    <label class="form-label" for="reconLedgerCustomer">客户</label>
+    <input class="form-control" id="reconLedgerCustomer" name="customer" value="{{ customer_query }}" placeholder="输入客户名或拼音首字母" autocomplete="off">
+  </div>
+  <div>
+    <label class="form-label">状态</label>
+    <div class="status-chips" id="reconLedgerStatusChips">
+      {% for key, label in statuses %}
+      <a class="chip {{ 'on' if status == key else '' }}" data-inplace
+         href="{{ url_for('accounts.reconciliations', status=key, customer=customer_query or None, start_date=start_date or None, end_date=end_date or None) }}">{{ label }}</a>
+      {% endfor %}
+    </div>
+  </div>
+  <div>
+    <label class="form-label" for="reconLedgerStart">出单日期起</label>
+    <input class="form-control" id="reconLedgerStart" type="date" name="start_date" value="{{ start_date }}">
+  </div>
+  <div>
+    <label class="form-label" for="reconLedgerEnd">出单日期止</label>
+    <input class="form-control" id="reconLedgerEnd" type="date" name="end_date" value="{{ end_date }}">
+  </div>
+  <div class="recon-actions"><button class="btn btn-primary" type="submit">查询</button></div>
+</form>
+<div class="table-responsive">
+  <table class="table align-middle stable-table ledger-table" style="min-width:1036px">
+    <colgroup><col style="width:124px"><col style="width:150px"><col style="width:150px"><col style="width:126px"><col style="width:107px"><col style="width:115px"><col style="width:120px"><col style="width:144px"></colgroup>
+    <thead><tr><th>出单时间</th><th>客户</th><th>对账区间</th><th class="amount">本期末应收</th><th class="amount">之后已收</th><th class="amount">当前余额</th><th>状态</th><th class="action-cell">操作</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+    <tr>
+      <td class="numeric" title="{{ row['issued_at'] or '草稿未出单' }}">{{ row['issued_at'][:10] if row['issued_at'] else '—' }}</td>
+      <td title="{{ row['customer_name'] }}">{{ row['customer_name'] }}</td>
+      <td class="range-cell" title="{{ row['range_full'] }}">{{ row['range_short'] }}</td>
+      <td class="amount strong-amount {{ 'money-neg' if row['end_balance_cents'] is not none and row['end_balance_cents'] < 0 else '' }}">{{ money_unsigned(row['end_balance_cents']) }}</td>
+      <td class="amount">{{ money_unsigned(row['post_issue_payment_cents']) }}</td>
+      <td class="amount">{{ money_unsigned(row['current_balance_cents']) }}</td>
+      <td><span class="badge-state is-{{ 'confirmed' if row['status'] == 'confirmed' else ('issued' if row['status'] == 'issued' else 'draft') }}" {% if row['issue_note'] %}title="{{ row['issue_note'] }}"{% endif %}>{{ row['status_label'] }}</span></td>
+      <td class="action-cell"><div class="action-wrap">
+        <a class="ract" href="{{ url_for('accounts.reconciliation', snapshot_id=row['id']) }}" title="在对账页查看这张单">查看</a>
+        <a class="ract" href="{{ url_for('accounts.reconciliation_pdf', snapshot_id=row['id']) }}{% if is_desktop %}?desktop_preview=1&amp;return_to={{ request.full_path|urlencode }}{% endif %}" title="按出单时点冻结的三数重打">重打</a>
+        {% if row['status'] == 'draft' %}
+        <span class="ract" aria-disabled="true" title="草稿还没出单，无需撤销">撤销</span>
+        {% else %}
+        <form method="post" style="display:inline-flex;margin:0" action="{{ url_for('accounts.reconciliation_unissue', snapshot_id=row['id']) }}" onsubmit="return confirm('撤销出单后这张单回到草稿、冻结金额清空（撤销留审计）。确定撤销？');"><button class="ract del" type="submit">撤销</button></form>
+        {% endif %}
+      </div></td>
+    </tr>
+    {% else %}
+    <tr class="empty-row"><td colspan="8">
+      {% if status == 'draft' %}没有草稿记录 —— 在对账页查一次条件就会生成一条草稿。{% elif customer_query or start_date or end_date %}当前筛选没有对得上的对账单 —— 换个客户或日期再试。{% else %}还没有出过单 —— 到「往来对账」核对完点一次「出单」，这里就会出现这一张。{% endif %}
+    </td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+<div class="ledger-note" id="reconLedgerNote">「本期末应收」是出单那天冻结的纸面数；「当前余额」是今天的全历史余额。两者不同是正常的 —— 中间的收款、新单、退货都在「之后已收」和当前余额里。负数 = 我欠对方（拿货抵扣 / 多付）。</div>
+<div class="recon-pagination" aria-label="台账分页">
+  <span class="result-count">共 {{ total }} 条</span>
+  <span>第 {{ page }} / {{ total_pages }} 页</span>
+  {% if page > 1 %}<a data-inplace href="{{ url_for('accounts.reconciliations', status=status, customer=customer_query or None, start_date=start_date or None, end_date=end_date or None, page=page - 1) }}">上一页</a>{% endif %}
+  {% if page < total_pages %}<a data-inplace href="{{ url_for('accounts.reconciliations', status=status, customer=customer_query or None, start_date=start_date or None, end_date=end_date or None, page=page + 1) }}">下一页</a>{% endif %}
+</div>
+{% endblock %}

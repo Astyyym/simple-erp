@@ -107,6 +107,10 @@ def apply_schema(conn: sqlite3.Connection) -> None:
     # Legacy orders have no request_key: add columns before creating its index.
     ensure_order_submission_fields(conn)
     ensure_reconciliation_scope_version(conn)
+    # 2026-12-08 对账台账：幂等加列（不升版本）。必须在 scope_version 重建之后 ——
+    # 重建走的是 RECONCILIATION_SNAPSHOT_SQL（已含这 6 列），这里只服务「已是 v2 结构
+    # 但还没有台账列」的库；两种路径都幂等，重复调用不会重复加列。
+    ensure_reconciliation_issue_columns(conn)
     existing = conn.execute("SELECT version FROM schema_version ORDER BY version DESC LIMIT 1").fetchone()
     if existing is None:
         conn.execute("INSERT INTO schema_version(version, notes) VALUES (?, ?)", (CURRENT_SCHEMA_VERSION, "initial schema"))
@@ -136,6 +140,21 @@ def ensure_reconciliation_scope_version(conn: sqlite3.Connection) -> None:
     conn.execute("DROP TABLE reconciliation_snapshots_v1")
     for sql in indexes:
         conn.execute(sql)
+
+
+def ensure_reconciliation_issue_columns(conn: sqlite3.Connection) -> None:
+    """对账台账列（2026-12-08）：幂等 ALTER，不升 schema 版本。
+
+    为什么要这条迁移而不是改版本号：新增的 6 列全部可空（`issue_note` 默认空串），
+    旧版程序读到它们是 NULL 就当「从未出单」，v16 结构完全兼容 ——
+    与 `order_items.cost_source` 那次「幂等加列、不升版本」同一套做法。
+    升级只加列，**不动任何已有行**：`issued_at` 为 NULL 的旧快照依旧是草稿，
+    依旧能打开打印（验收要求：演示库 6 条老快照默认不出现在台账）。
+    """
+    existing = _columns(conn, "reconciliation_snapshots")
+    for name, definition in RECONCILIATION_ISSUE_COLUMNS:
+        if name not in existing:
+            conn.execute(f"ALTER TABLE reconciliation_snapshots ADD COLUMN {name} {definition}")
 
 
 def integrity_check() -> str:
@@ -1124,9 +1143,30 @@ CREATE TABLE IF NOT EXISTS reconciliation_snapshots (
     scope_hash TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    scope_version INTEGER NOT NULL DEFAULT 1 CHECK(scope_version IN (1,2))
+    scope_version INTEGER NOT NULL DEFAULT 1 CHECK(scope_version IN (1,2)),
+    -- 2026-12-08 对账台账（幂等加列，不升 schema 版本，与 v16 结构兼容）：
+    -- issued_at 非空即「这张纸已经打过并发出去了」；三个 issued_*_cents 是出单时点
+    -- 冻结的期初 / 本期净变动 / 本期末应收，之后改单也不跟着变。
+    issued_at TEXT,
+    confirmed_at TEXT,
+    issued_start_balance_cents INTEGER,
+    issued_net_change_cents INTEGER,
+    issued_end_balance_cents INTEGER,
+    issue_note TEXT DEFAULT ''
 );
 """
+
+# 对账台账列（2026-12-08）：旧库启动时按 `PRAGMA table_info` 判断后逐列 ALTER，
+# 已有列即跳过 —— 与 `order_items.cost_source` 的先例同一套「幂等加列」做法，
+# 不升 schema 版本，旧版程序打开新库只是忽略这几列。
+RECONCILIATION_ISSUE_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("issued_at", "TEXT"),
+    ("confirmed_at", "TEXT"),
+    ("issued_start_balance_cents", "INTEGER"),
+    ("issued_net_change_cents", "INTEGER"),
+    ("issued_end_balance_cents", "INTEGER"),
+    ("issue_note", "TEXT DEFAULT ''"),
+)
 
 
 SCHEMA_SQL = """

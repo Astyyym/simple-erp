@@ -51,6 +51,12 @@ _OWNER_BY_ENDPOINT: dict[str, str] = {
     # 往来对账（2026-10-14 起在账款模块内，endpoint 即 owner）
     "accounts.reconciliation": "accounts",
     "accounts.reconciliation_pdf": "accounts",
+    # 对账台账（2026-12-08）：不新增侧栏项，但它是从「账款管理 → 往来对账 → 查看台账」
+    # 走进来的第三层页面 —— 归 accounts，否则侧栏会在这一页整条不高亮。
+    "accounts.reconciliations": "accounts",
+    "accounts.reconciliation_issue": "accounts",
+    "accounts.reconciliation_confirm": "accounts",
+    "accounts.reconciliation_unissue": "accounts",
     "analytics.analytics_center": "analytics",
     "products.list_products": "products",
     "products.edit_product": "products",

@@ -146,7 +146,9 @@ def test_customer_sort_offers_debt_and_a_direction_arrow():
     init_db()
     html = create_app().test_client().get("/customers/?sort=debt").get_data(as_text=True)
     bar = html.split('class="list-view-options"', 1)[1].split("</div>", 1)[0]
-    assert bar.index("按拼音排序") < bar.index("欠款")
+    # 2026-12-08：档案筛选多了「欠款待对账」，它也含「欠款」二字；这里锚定排序按钮的
+    # 精确文案 `>欠款</a>`，否则会命中前面那个 chip。
+    assert bar.index("按拼音排序") < bar.index(">欠款</a>")
     assert "list-sort-dir" in bar
 
 
