@@ -1,0 +1,24 @@
+{
+  "type": "design",
+  "designSystems": [],
+  "primaryDesignSystem": null,
+  "assets": {
+    "极简重设计 v1（6 页）": {
+      "versions": [
+        {
+          "path": "erp-redesign.html",
+          "createdAt": "2026-12-07T13:33:53.971Z",
+          "status": "needs-review",
+          "subtitle": "工作台 / 单据管理 / 开单 / 商品 / 账款 / 设置，按 2026-11-29 前端规范重做",
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "section": "全站"
+        }
+      ]
+    }
+  },
+  "createdAt": "2026-12-07T13:33:53.972Z",
+  "updatedAt": "2026-12-07T13:33:53.972Z"
+}
