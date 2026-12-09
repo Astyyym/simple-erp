@@ -75,6 +75,22 @@
 `dist/simple-erp-setup-v4.9.8.exe`（per-user）、交付 ZIP `dist/simple-erp-windows-v4.9.8.zip`
 （不含演示数据）。安卓 APK 不变，仍是 `1.4.15`。
 
+### 发布记录（2026-12-09）
+
+- Release：<https://github.com/Astyyym/simple-erp/releases/tag/v4.9.8>（tag `v4.9.8` → `e06acf0`）
+- 资产 SHA256（与 GitHub 资产 digest 逐条核对一致）：
+
+  ```
+  2625aaa5f5735909e10abab3f8f57344d84583ff0ac801c99a1d514720374e0d  simple-erp-setup-v4.9.8.exe
+  83b4885fa38fc3eefd4817a0d6f6ce12358a48b14d3c5b567b9d6f5e9438881f  simple-erp-windows-v4.9.8.zip
+  d4e3f705fee38e97b6c168500ec48064b7353ba0438619a4ef4738e877d449bf  simple-erp-mobile-v1.4.15.apk
+  ```
+
+- 实跑核验：全量测试 `1332 passed`（1332 项，206.88s，`-n 8`；打包本轮 `--skip-tests`）；
+  绿色版二进制启动后 `/health` 返回 `version: v4.9.8`、`data_root=…\\demo_data`、`database: ok`，
+  验完已结束进程、端口无监听残留；演示数据 **200 条**（销售 90 / 退货 35 / 拿货 45 / 退拿货 30），
+  seed `warnings` / `problems` 均为空；ZIP 694 个条目、`demo_data` 命中 **0**、`_internal/VERSION` = `v4.9.8`。
+
 ## v4.9.7 - 体验评审全量修复 + 客户详情页 / 收款多方式 / 对账单期末余额（2026-12-08）
 
 > 桌面端 `v4.9.6` → **`v4.9.7`**；安卓端不变（`1.4.15`）；
