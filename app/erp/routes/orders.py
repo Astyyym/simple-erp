@@ -114,13 +114,6 @@ def bump_order_no_if_exists(conn, order_no: str) -> str:
         seq += 1
 
 
-def _safe_quantity(value) -> float:
-    try:
-        return float(Decimal(str(value).strip()))
-    except (InvalidOperation, ValueError, TypeError):
-        return 0.0
-
-
 def _valid_iso_date(value: str) -> bool:
     try:
         datetime.strptime(value, "%Y-%m-%d")
