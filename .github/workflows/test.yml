@@ -1,0 +1,74 @@
+name: test
+
+# 只跑 pytest + 前端 node --test。
+#
+# 明确**不**放进 CI 的三件事及理由：
+# - 安卓测试：要 JDK + Android SDK，装一次 10+ 分钟，为了一次断言不值这个等待
+# - PyInstaller 打包：耗时且涉及签名证书，属于发布流程而不是提交门禁
+# - mypy：2333 个函数里只有 780 个有注解（33%），全量检查会被噪音淹没，
+#   先把注解补齐再谈引入
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# 同一分支连续推送时取消上一轮，省 runner 时间
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      # 这两个是硬要求：缺了 PYTHONUTF8，pytest-xdist 在中文路径下会抛
+      # UnicodeEncodeError → 整场 INTERNALERROR（本地已实测）。
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 WeasyPrint 需要的系统库
+        # WeasyPrint 62 通过 cffi 调用 pango/cairo，这些库不随 pip 包一起装。
+        # 缺了它们 import weasyprint 就失败，所有 PDF 相关用例会直接 error。
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libpango-1.0-0 \
+            libpangoft2-1.0-0 \
+            libcairo2 \
+            libgdk-pixbuf-2.0-0 \
+            libffi-dev \
+            shared-mime-info \
+            fonts-noto-cjk
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: pytest
+        # -n 8 与本地一致。PYTHONUTF8 已在 job env 里设好。
+        run: python -X utf8 -m pytest tests/ -q -n 8
+
+      - uses: actions/setup-node@v4
+        with:
+          # 前端测试只用 node 内置模块（node:test / node:assert / node:fs /
+          # node:url / node:vm），没有任何 npm 依赖，所以不需要 npm install。
+          # 20 是 node:test 子测试与 mock 都稳定的最低 LTS 线。
+          node-version: "20"
+
+      - name: 前端 node --test
+        run: node --test tests/frontend/*.test.mjs
