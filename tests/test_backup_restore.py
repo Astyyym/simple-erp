@@ -356,6 +356,26 @@ def test_settings_page_warns_before_restoring_a_legacy_backup():
     assert "库存与成本数据将被永久删除" in html
 
 
+def test_settings_page_names_the_real_target_version_not_a_stale_literal():
+    """模板里的「会升级到 vN」必须跟着 `CURRENT_SCHEMA_VERSION` 走。
+
+    这段文案曾经硬编码 `v15`，升到 v16 / v17 之后仍然写着 v15，界面上等于骗人。
+    真源只有 `erp.db.CURRENT_SCHEMA_VERSION`，模板拿的是 context processor 注入的
+    `schema_version`。
+    """
+    init_db()
+    _make_legacy_backup_zip(14)
+    from erp import create_app
+
+    client = create_app().test_client()
+    html = client.get("/settings/").get_data(as_text=True)
+    assert f"自动升级到当前版本（v{CURRENT_SCHEMA_VERSION}）" in html
+    assert f"会自动升级到 v{CURRENT_SCHEMA_VERSION}" in html
+    # 旧版本文案不得残留（v15 是这段文案上次漂移留下的痕迹）。
+    assert "自动升级到当前版本（v15）" not in html
+    assert "会自动升级到 v15，" not in html
+
+
 def test_restoring_a_legacy_backup_warns_about_irreversible_upgrade():
     init_db()
     name = _make_legacy_backup_zip(14)
@@ -369,7 +389,7 @@ def test_restoring_a_legacy_backup_warns_about_irreversible_upgrade():
     )
     text = restored.get_data(as_text=True)
     assert "已从备份恢复" in text
-    assert "会自动升级到 v16" in text
+    assert f"会自动升级到 v{CURRENT_SCHEMA_VERSION}" in text
     assert "无法回退" in text
 
 

@@ -19,7 +19,7 @@ from .config import (
     slip_row_padding_mm,
     slip_size_from_config,
 )
-from .db import get_db, init_db, integrity_check
+from .db import CURRENT_SCHEMA_VERSION, get_db, init_db, integrity_check
 from .utils.money import cents_to_yuan, micro_to_yuan
 from .utils.quantity import format_quantity, format_quantity_3dp
 from .services.accounting import customer_balance_map
@@ -137,6 +137,9 @@ def create_app() -> Flask:
         slip_size_now = slip_size_from_config(cfg_now)
         return {
             "app_version": app.config["ERP_VERSION"],
+            # 备份与恢复面板要把「恢复后会升级到哪个版本」写出来，硬编码过 v15 已经过期。
+            # 真源只有 db.CURRENT_SCHEMA_VERSION 一处。
+            "schema_version": CURRENT_SCHEMA_VERSION,
             "erp_config": cfg_now,
             # P6：单联打印行数按当前配置下发（打印模板与三份录入页同源）。
             "slip_size": slip_size_now,

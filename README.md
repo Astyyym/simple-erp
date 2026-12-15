@@ -242,7 +242,7 @@ Releases 里的三个资产**都是干净程序，不含演示数据**。想先�
 
 用安装包升级不需要先卸载：直接运行新版本即可，它覆盖程序文件、保留 `config.json` 与业务数据。
 
-> ⚠️ **结构升级不可逆**。`v4.0.0` 的 schema v15 已物理删除库存与成本相关 3 表 9 列；老库升级后**不能回退到旧程序**，回退只能靠迁移前自动生成的整库备份。`v4.8.0` 的 schema v16 只**新增资料文档两表**（`document_categories` / `document_files`），不改任何现有表/列，升级前同样会自动生成 `pre_document_library` 整库备份。设置页「备份与恢复」会逐份标注备份内的 `schema_version`，旧版结构备份在恢复前即红字提示代价；每份备份行右侧有**另存 / 恢复 / 删除**三个独立按钮（删除带二次确认，只删那一份）。
+> ⚠️ **结构升级不可逆**。`v4.0.0` 的 schema v15 已物理删除库存与成本相关 3 表 9 列；老库升级后**不能回退到旧程序**，回退只能靠迁移前自动生成的整库备份。`v4.8.0` 的 schema v16 只**新增资料文档两表**（`document_categories` / `document_files`），不改任何现有表/列，升级前同样会自动生成 `pre_document_library` 整库备份。schema v17 只**给 `orders` 加一条索引**（`idx_orders_order_date_status`，列为 `order_date, status, customer_id`），不动表/列/数据，因此不需要备份，删掉索引即可回到 v16 形态。设置页「备份与恢复」会逐份标注备份内的 `schema_version`，旧版结构备份在恢复前即红字提示代价；每份备份行右侧有**另存 / 恢复 / 删除**三个独立按钮（删除带二次确认，只删那一份）。
 
 ---
 
@@ -273,7 +273,7 @@ app/
     routes/               蓝图：orders / customers / products / accounts / analytics / purchases / search / docs / settings / mobile
     services/             业务服务层（单据、账款、检索归一、单号、资料文档）
     models/               数据访问
-    migrations/           schema 迁移（当前 v16）
+    migrations/           schema 迁移（当前 v17）
     templates/            Jinja 模板（desktop + mobile）
     static/               前端 JS / CSS（含开单行组件与联想浮层）
 packaging/                打包：spec、默认配置、演示数据生成、Release ZIP

@@ -381,12 +381,12 @@
       <div class="backup-panel" data-backup-panel="restore" hidden>
         {% if b.is_legacy %}
         <p class="settings-row-warn">
-          旧版结构备份：恢复后重开程序会自动升级到当前版本（v15），
+          旧版结构备份：恢复后重开程序会自动升级到当前版本（v{{ schema_version }}），
           <strong>库存与成本数据将被永久删除、无法回退</strong>。
         </p>
         {% endif %}
         <form method="post" action="{{ url_for('settings.backup_restore') }}" class="settings-inline-form"
-              onsubmit="return confirm('{% if b.is_legacy %}这份备份是{{ b.schema_version_display }}旧版结构：恢复并重开程序后会自动升级到 v15，库存与成本数据将被永久删除、无法回退。{% endif %}将用这份备份覆盖当前数据库。恢复前会自动备份当前库。确定继续？');">
+              onsubmit="return confirm('{% if b.is_legacy %}这份备份是{{ b.schema_version_display }}旧版结构：恢复并重开程序后会自动升级到 v{{ schema_version }}，库存与成本数据将被永久删除、无法回退。{% endif %}将用这份备份覆盖当前数据库。恢复前会自动备份当前库。确定继续？');">
           <input type="hidden" name="backup_name" value="{{ b.name }}">
           <label class="settings-inline-label">恢复确认
             <input class="form-control form-control-sm" name="confirm_text" placeholder="输入 恢复">

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 from .config import project_path
 
-CURRENT_SCHEMA_VERSION = 16
+CURRENT_SCHEMA_VERSION = 17
 
 # Phase 2（v14）：商品身份 = 单一名称。这四张表都带 `spec` 快照列，迁移时整表重建。
 PRODUCT_SPEC_TABLES = ("products", "order_items", "purchase_order_items", "purchase_return_items")
@@ -24,10 +24,28 @@ DROP_INVENTORY_COLUMNS: dict[str, tuple[str, ...]] = {
     "purchase_return_orders": ("posted_once",),
 }
 # 版本行 notes：写进 `schema_version.notes` 说明这一版做了什么（只作留痕，无逻辑依赖）。
-SCHEMA_VERSION_NOTES = "v16: 新增资料文档库（document_categories / document_files 两表）"
+SCHEMA_VERSION_NOTES = "v17: orders 新增 (order_date, status, customer_id) 索引，服务按日/按期的单据查询"
 
 # v16 资料文档库：预置内置分类（is_builtin=1，不可删）；顺序即展示顺序。
 DOCUMENT_CATEGORY_DEFAULTS = ("检验报告", "合格证", "资质证书", "其他")
+
+# v17：`orders` 的按日期查询索引。列顺序由真实查询的 WHERE 决定，不是猜的：
+#   - `order_date` 永远在第一位。它是**范围**条件（`>= ? AND <= ?`）也是等值条件
+#     （`order_date=?`，工作台今日指标 / 今日历史），放最后一位就只能全表扫。
+#     仅这一类查询就从 SCAN orders 变成 SEARCH USING INDEX。
+#   - `status` 第二位：今日历史、工作台指标、单据列表、对账、分析、导出六处
+#     都带 `status IN ('saved','printed')`，是出现频次第二高的等值条件。
+#   - `customer_id` **必须进索引**，哪怕它很少和日期同时出现。原因不是「加了更好」，
+#     而是「不加会更差」：只有 `(order_date, status)` 时，SQLite 会对
+#     `WHERE customer_id=? AND order_date BETWEEN ? AND ?` 改用本索引做日期范围扫描
+#     —— 单客户 2 年范围几乎命中全表，每行还要回表核对 customer_id。
+#     实测 60000 行：6.5ms → 75.4ms（**11.6x 变慢**）；带上 customer_id 后
+#     索引覆盖了全部 SELECT 列，不用回表，1.6ms（比加索引前还快 4x）。
+# 详见 tests/test_orders_order_date_index.py 的实测断言。
+ORDERS_ORDER_DATE_INDEX_SQL = (
+    "CREATE INDEX IF NOT EXISTS idx_orders_order_date_status"
+    " ON orders(order_date, status, customer_id)"
+)
 
 # Correlated NOT EXISTS is NULL-safe for historical unbound purchases.
 CUSTOMER_REFERENCE_GUARD_SQL = " AND ".join(
@@ -68,6 +86,9 @@ def init_db() -> None:
     # v16：资料文档库（只加两表，不改任何现有表/列）。写库前自动整库备份
     # （pre_document_library）；两表由 SCHEMA_SQL 的 CREATE TABLE IF NOT EXISTS 建立。
     migrate_add_document_library()
+    # v17：orders 按日期查询索引（只加索引，不动表/列/数据，所以不备份）。
+    # 同样在 apply_schema 之前补上，让老库先拿到索引再走建表语句。
+    migrate_add_orders_order_date_index()
     with get_db() as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
@@ -925,6 +946,43 @@ def migrate_add_document_library() -> None:
         conn.close()
 
 
+def migrate_add_orders_order_date_index() -> None:
+    """v17：给 `orders` 加 `(order_date, status, customer_id)` 索引。
+
+    只**加索引**，不动任何表/列/数据，所以不需要重建，也不需要整库备份
+    —— 与 `migrate_add_document_library` 那种「写库前自动备份」不同：这里
+    没有任何不可逆改动，失败了 `DROP INDEX` 就能回到原状。索引本身由
+    `SCHEMA_SQL` 的 `CREATE INDEX IF NOT EXISTS` 建立，本函数只负责让**老库**
+    在 `apply_schema` 之前先把索引补上（SCHEMA_SQL 里的同名语句对老库同样幂等，
+    两处写法一致，见 `ORDERS_ORDER_DATE_INDEX_SQL`）。
+
+    三条铁约束：
+    - 全新库（还没有 `schema_version` 表）直接返回，交给 `apply_schema`；
+    - 版本门：`version >= CURRENT` 直接返回（不对更新程序建的库动 DDL）；
+    - 幂等：索引已存在时直接返回，重复调用不报错也不重建。
+    """
+    path = db_path()
+    if not path.exists():
+        return
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    try:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_version'").fetchone() is None:
+            return  # 全新库：apply_schema 会连同 SCHEMA_SQL 一起建
+        row = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()
+        version = row[0] if row else None
+        if version is None or version >= CURRENT_SCHEMA_VERSION:
+            return
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_orders_order_date_status'"
+        ).fetchone() is not None:
+            return  # 已经是 v17 形态
+        conn.execute(ORDERS_ORDER_DATE_INDEX_SQL)
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def ensure_document_categories(conn: sqlite3.Connection) -> None:
     """预置内置四档分类（`is_builtin=1`，不可删）。幂等：已存在同名分类即跳过。"""
     for order, name in enumerate(DOCUMENT_CATEGORY_DEFAULTS):
@@ -1392,4 +1450,8 @@ CREATE TABLE IF NOT EXISTS document_files (
 CREATE INDEX IF NOT EXISTS idx_document_files_category ON document_files(category_id);
 CREATE INDEX IF NOT EXISTS idx_document_files_deleted ON document_files(deleted_at);
 CREATE INDEX IF NOT EXISTS idx_document_files_created ON document_files(created_at);
+-- v17：orders 按日期查询索引。列顺序与依据见文件顶部 ORDERS_ORDER_DATE_INDEX_SQL 注释。
+-- 老库由 migrate_add_orders_order_date_index() 先补，这里对全新库生效；两处 DDL 必须逐字一致。
+CREATE INDEX IF NOT EXISTS idx_orders_order_date_status
+    ON orders(order_date, status, customer_id);
 """
