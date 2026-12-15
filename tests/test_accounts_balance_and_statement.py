@@ -204,7 +204,7 @@ def test_payment_card_names_customer_and_reports_out_of_range_payment():
 
     html = client.get(f"/accounts/?customer_id={customer_id}").get_data(as_text=True)
     balance = cents_to_yuan(get_customer_account_ledger(customer_id)["current_balance_cents"])
-    assert f'id="paymentCardTitle">登记收款 · 收款卡客户 · ' in html
+    assert 'id="paymentCardTitle">登记收款 · 收款卡客户 · ' in html
     assert f"当前余额 ¥{balance}" in html
     # 日期 + 备注字段（B6），保存/调整按钮都挂了「客户没选好就别让保存」的钩子（B5）。
     assert 'id="paymentDate" name="payment_date" type="date"' in html
