@@ -3,7 +3,6 @@ from __future__ import annotations
 import csv
 import io
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from copy import copy
 
@@ -144,17 +143,3 @@ def _csv_rows(data: bytes) -> list[tuple[str, ...]]:
 
 def normalized_name(value: object) -> str:
     return "" if value is None else str(value).strip()
-
-
-def price_to_cents(value: object) -> int:
-    if value is None or str(value).strip() == "":
-        raise ValueError("价格不能为空")
-    try:
-        amount = Decimal(str(value).strip())
-    except (InvalidOperation, ValueError):
-        raise ValueError("价格格式无效") from None
-    if not amount.is_finite():
-        raise ValueError("价格格式无效")
-    if amount < 0:
-        raise ValueError("价格不能为负数")
-    return int((amount * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
