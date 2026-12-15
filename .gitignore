@@ -11,11 +11,16 @@ htmlcov/
 venv/
 
 # Runtime business data - do not commit customer/order data
-data/
-logs/
-temp_pdf/
-backups/
-imports/
+# 锚定到仓库根：业务数据目录只在仓库根出现（源码运行为 <项目根>\data，
+# 冻结版在 Documents\简单ERP数据，都在仓库外）。
+# 早期写成不带斜杠的 `data/` 会匹配任意层级同名目录，把安卓端 Kotlin
+# 源码包 native/app/src/main/java/com/simpleerp/mobile/data/ 一起忽略了，
+# 全新工作区 checkout 后 compileDebugKotlin 报一千多条 Unresolved reference。
+/data/
+/logs/
+/temp_pdf/
+/backups/
+/imports/
 *.db
 *.sqlite
 *.sqlite3
