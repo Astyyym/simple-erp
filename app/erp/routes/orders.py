@@ -332,11 +332,6 @@ def list_orders():
             args["end_month_raw"],
         )
 
-        def type_condition(column, document_type):
-            if type_filter and document_type not in type_filter:
-                return "1=0"
-            return f"{column} IS NOT NULL"
-
         sale_condition = "1=1" if (not type_filter or "sale" in type_filter) else "1=0"
         return_condition = "1=1" if (not type_filter or "return" in type_filter) else "1=0"
         purchase_condition = "1=1" if (not type_filter or "purchase" in type_filter) else "1=0"
