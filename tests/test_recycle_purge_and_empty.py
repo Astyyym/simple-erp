@@ -167,7 +167,7 @@ def test_product_purge_removes_the_product_row():
     """商品没有活单据引用时，确认删除会把商品行本身清掉，且不留外键悬空。"""
     init_db()
     product_id = _product(spec="PROD-DEL")
-    customer_id = create_customer("商品清理客户")
+    create_customer("商品清理客户")  # 只取建档副作用；本用例只断言商品行被清掉
     client = create_app().test_client()
     client.post(f"/products/{product_id}/delete")
 

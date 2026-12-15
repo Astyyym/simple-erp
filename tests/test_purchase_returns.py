@@ -363,7 +363,7 @@ def test_hidden_source_entities_remain_returnable_without_changing_old_financial
     from erp.services import purchase_returns as service
     from erp.services.accounting import customer_balance_cents,add_payment,add_adjustment
     cid,pid,source,iid=seed()
-    sale=create_order_from_typed_rows(cid,'MD202610020001',[{'product_id':pid,'product_name':'退拿货虚构商品' 'S','unit':'米','quantity':'1','unit_price_yuan':'20'}],status='saved',order_date='2026-10-02',request_key='history-sale')
+    create_order_from_typed_rows(cid,'MD202610020001',[{'product_id':pid,'product_name':'退拿货虚构商品' 'S','unit':'米','quantity':'1','unit_price_yuan':'20'}],status='saved',order_date='2026-10-02',request_key='history-sale')
     add_payment(cid,100,'2026-10-02');add_adjustment(cid,200,'虚构调整')
     with get_db() as conn:
         conn.execute("UPDATE customers SET is_active=0,deleted_at=CURRENT_TIMESTAMP")

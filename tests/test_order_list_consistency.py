@@ -68,7 +68,7 @@ def test_status_filter_narrows_results():
     init_db()
     pid = create_product("状态筛选商品S1", "个")
     cid = create_customer("状态筛选客户")
-    saved_id = create_order_from_typed_rows(
+    create_order_from_typed_rows(
         cid, "MD202610010001",
         [{"product_id": pid, "product_name": "状态筛选商品", "unit": "个", "unit_price_yuan": "10", "quantity": "1"}],
         status="saved", order_date="2026-10-01",

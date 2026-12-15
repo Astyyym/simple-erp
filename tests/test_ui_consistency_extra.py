@@ -118,7 +118,6 @@ def test_truncation_hints_render_on_product_and_customer_lists():
     from erp.utils.pinyin import pinyin_initials as build
     from erp.services.accounting import create_product as _cp
 
-    cid = None
     client = _client()
     for i in range(205):
         # 决策变更（2026-10-15）：create_product 签名收窄为 (name, unit, pinyin_initials="", ...)

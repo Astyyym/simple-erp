@@ -106,7 +106,7 @@ def test_draft_save_and_print_stays_draft_without_marking():
 def test_second_save_and_print_increments_print_count():
     init_db()
     customer_id = create_customer("重复打印客户")
-    product_id = _seed_product("TWICE")
+    _seed_product("TWICE")  # 只取建档副作用；本用例只验 print_count 递增
     client = create_app().test_client()
     payload = _post(client, "/orders/create", customer_id, "重复打印客户", action="save_print").get_json()
     # 用同一条链路的服务层再标记一次（等价于第二次「保存并打印」），count 必须 +1。

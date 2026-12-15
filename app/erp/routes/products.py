@@ -200,7 +200,8 @@ def import_products():
 def import_products_confirm():
     """B-4/B-6：第二段——服务端二次校验后落库（v15 起没有期初初始化步骤）。"""
     raw = request.form.get("preview_json", "")
-    same_name = request.form.get("same_name", "skip")
+    # 同名策略已经在预览阶段烘进 preview.rows[].action（add/update/skip），
+    # 这里不再读 same_name：确认段的职责是二次校验后按 action 落库。
     try:
         preview = ImportPreview.from_json(raw)
     except Exception:  # noqa: BLE001

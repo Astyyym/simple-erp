@@ -75,7 +75,6 @@ def ensure_purchase_printable(order_id: int, *, is_return: bool = False) -> None
 
 
 def generate_purchase_pdf(order_id: int, *, is_return: bool = False) -> Path:
-    label = '退拿货单' if is_return else '拿货单'
     order, items = _load_purchase_print_context(order_id, is_return=is_return)
     public_order = {
         'order_no': order['order_no'], 'order_date': order['business_date'],

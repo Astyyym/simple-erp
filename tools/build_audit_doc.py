@@ -75,7 +75,6 @@ def build(print_mode=False):
     # 侧栏导航
     nav_items = []
     sections = []
-    idx = 1
     for gname in GROUP_ORDER:
         items = by_group.get(gname, [])
         if not items:
