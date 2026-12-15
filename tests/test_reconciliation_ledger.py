@@ -112,16 +112,15 @@ def test_migration_adds_issue_columns_without_touching_rows_and_is_idempotent():
     assert after[: len(before)] == before
     assert set(ISSUE_COLUMNS).issubset(columns)
     assert after[len(before):] == (None, None, None, None, None, "")
-    # 加列不升版本：v16 结构与本次兼容（旧版程序只是忽略这六列）。
-    assert version == 16
-    assert db_module.CURRENT_SCHEMA_VERSION == 16
+    # 加列不升版本：台账六列与当前 schema 结构兼容（旧版程序只是忽略这六列）。
+    assert version == db_module.CURRENT_SCHEMA_VERSION
 
     init_db()  # 幂等：再跑两次不得重复加列 / 改数据
     init_db()
     with get_db() as conn:
         columns_again = [row["name"] for row in conn.execute("PRAGMA table_info(reconciliation_snapshots)")]
         assert tuple(conn.execute("SELECT * FROM reconciliation_snapshots WHERE id=41").fetchone()) == after
-        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 16
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == db_module.CURRENT_SCHEMA_VERSION
     assert [name for name in columns_again if name in ISSUE_COLUMNS] == list(ISSUE_COLUMNS)
 
 

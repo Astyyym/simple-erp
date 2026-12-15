@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from erp import create_app
-from erp.db import get_db, init_db
+from erp.db import CURRENT_SCHEMA_VERSION, get_db, init_db
 from erp.routes import docs as docs_module
 from erp.services import documents as doc_service
 from erp.utils.backup import create_backup, list_backups
@@ -234,9 +234,9 @@ def test_v15_to_v16_migration_creates_pre_document_library_backup():
     init_db()
     after = list_backups()
     assert any(entry["reason"] == "pre_document_library" for entry in after), "升级 v16 前必须自动整库备份"
-    # 表已重建、版本推进到 v16
+    # 表已重建、版本推进到当前版本
     with get_db() as conn:
-        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 16
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == CURRENT_SCHEMA_VERSION
         names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {"document_files", "document_categories"} <= names
     # 备份是新产生的（不是升级前就有）
