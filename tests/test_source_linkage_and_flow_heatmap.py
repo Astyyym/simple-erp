@@ -1,6 +1,6 @@
 """2026-10-06：来源关联追溯（A 方案）与流水净额热力图。"""
 from erp import create_app
-from erp.db import get_db, init_db
+from erp.db import init_db
 from erp.services.accounting import create_customer, create_product, create_order_from_typed_rows
 from erp.services.purchases import create_purchase_order
 

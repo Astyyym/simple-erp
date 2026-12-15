@@ -8,7 +8,6 @@
 import base64
 import json
 import os
-import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHOT_DIR = os.path.join(ROOT, ".alma", "audit", "shots")

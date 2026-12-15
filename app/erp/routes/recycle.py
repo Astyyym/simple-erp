@@ -7,12 +7,11 @@ from erp.db import (
     physically_deletable_order,
     purge_order_blocker,
     purge_order_item,
-    purge_product_blocker,
     purge_product_item,
 )
 from erp.services.accounting import restore_order
 from erp.utils.audit import log_action
-from erp.utils.errors import error_response, not_found
+from erp.utils.errors import error_response
 from erp.utils.money import cents_to_yuan
 
 recycle_bp = Blueprint("recycle", __name__, url_prefix="/recycle")

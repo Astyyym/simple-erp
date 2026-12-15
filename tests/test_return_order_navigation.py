@@ -55,7 +55,6 @@ def test_return_order_page_uses_same_entry_table_with_return_labels():
 
 
 def test_return_order_create_records_return_type_and_reduces_customer_balance():
-    from datetime import date
 
     from erp import create_app
     from erp.services.accounting import create_product, customer_balance_cents

@@ -1,6 +1,5 @@
 """C3-A: real business services and isolated reconciliation/PDF contracts."""
 import json
-from pathlib import Path
 
 import pytest
 
@@ -119,7 +118,6 @@ def downgrade_synthetic_snapshots(conn):
 
 
 def test_empty_legacy_snapshot_migration_preserves_deleted_id_high_water():
-    from erp import db
     cid, *_ = seed_four()
     with get_db() as conn:
         downgrade_synthetic_snapshots(conn)

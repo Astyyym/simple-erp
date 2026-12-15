@@ -14,7 +14,6 @@
 import re
 from uuid import uuid4
 
-import pytest
 
 from erp import create_app
 from erp.db import get_db, init_db

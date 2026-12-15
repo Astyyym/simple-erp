@@ -16,7 +16,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SEED_SCRIPT = PROJECT_ROOT / "packaging" / "seed_demo_data.py"

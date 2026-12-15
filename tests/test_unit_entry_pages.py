@@ -7,8 +7,8 @@
 import re
 
 from erp import create_app
-from erp.db import get_db, init_db
-from erp.services.accounting import create_customer, create_product
+from erp.db import init_db
+from erp.services.accounting import create_product
 
 ENTRY_PAGES = ("/orders/new", "/orders/return/new", "/purchases/new", "/purchases/return/new")
 

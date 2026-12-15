@@ -4,7 +4,6 @@
 「先作废再软删除」，状态恒为 `void` → 回收站里的正式单据永远清不掉；七天自动清理用的是同一个
 判断，于是回收站只涨不减，变成永久垃圾。本文件锁定修复后的契约。
 """
-import pytest
 
 from erp import create_app
 from erp.db import get_db, init_db, physically_deletable_order, purge_order_blocker, purge_expired_recycle_bin
@@ -14,7 +13,6 @@ from erp.services.accounting import (
     create_product,
     customer_balance_cents,
 )
-from erp.services.purchases import create_purchase_order
 
 
 def _product(spec="PURGE"):

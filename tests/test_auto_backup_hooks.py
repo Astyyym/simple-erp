@@ -7,9 +7,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from erp.db import init_db
-from erp.services.accounting import create_customer
 from erp.utils import backup as backup_module
-from erp.utils.backup import auto_backup_if_due, backup_dir, list_backups
+from erp.utils.backup import auto_backup_if_due, list_backups
 
 
 def _auto_backups():

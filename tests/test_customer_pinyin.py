@@ -14,7 +14,6 @@ import io
 
 from erp import create_app
 from erp.db import get_db, init_db
-from erp.utils.pinyin import pinyin_initials
 from erp.services.accounting import create_customer
 
 

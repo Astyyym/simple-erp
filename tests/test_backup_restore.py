@@ -13,7 +13,6 @@ from pathlib import Path
 
 import pytest
 
-from erp import config as config_module
 from erp.config import data_root, load_config, save_config
 from erp.db import CURRENT_SCHEMA_VERSION, get_db, init_db
 from erp.services.accounting import create_customer, create_order_from_typed_rows

@@ -1,4 +1,3 @@
-import json
 import re
 from html import unescape
 from urllib.parse import parse_qs, urlencode, urlsplit

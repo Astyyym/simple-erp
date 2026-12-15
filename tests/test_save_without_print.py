@@ -7,7 +7,6 @@
 - 第二次保存并打印 → print_count=2
 - 已删除无引用的 confirm_print 死路由
 """
-from typing import Any
 
 import pytest
 

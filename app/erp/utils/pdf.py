@@ -1,4 +1,3 @@
-import re
 import threading
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit, urlunsplit

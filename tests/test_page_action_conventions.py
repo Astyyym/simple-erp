@@ -5,7 +5,6 @@ import re
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
-from flask import render_template
 
 from erp import create_app
 from erp.db import init_db

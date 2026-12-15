@@ -6,7 +6,7 @@
 - E3 汇总提示去重
 """
 from erp import create_app
-from erp.db import get_db, init_db
+from erp.db import init_db
 from erp.services.accounting import create_customer, create_order_from_typed_rows, create_product, mark_order_printed
 
 

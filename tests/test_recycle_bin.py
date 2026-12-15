@@ -1,6 +1,5 @@
 from erp.db import get_db, init_db
 from erp.services.accounting import create_customer, create_order_from_typed_rows, create_product, customer_balance_cents
-from erp.utils.money import yuan_to_cents
 
 
 def test_deleted_order_moves_to_recycle_and_is_excluded_from_balance(client_app=None):

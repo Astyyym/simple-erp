@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date
 from decimal import InvalidOperation
 from uuid import uuid4
 
@@ -29,7 +29,7 @@ from erp.utils.exporting import (
     workbook_download,
 )
 from erp.utils.errors import error_response, not_found
-from erp.utils.importing import ImportFileError, ImportResult, excel_template, normalized_name, read_upload_detailed
+from erp.utils.importing import ImportFileError, ImportResult, excel_template, read_upload_detailed
 from erp.utils.money import yuan_to_cents, cents_to_yuan
 from erp.utils.pinyin import name_like_pattern, name_match_clause, name_match_params, pinyin_fields as build_pinyin_fields
 from erp.utils.backup import list_backups

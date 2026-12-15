@@ -9,7 +9,6 @@ from erp.services.accounting import (
     create_product,
     customer_balance_cents,
 )
-from erp.services.purchases import create_purchase_order
 
 
 def _product(spec="ERR"):

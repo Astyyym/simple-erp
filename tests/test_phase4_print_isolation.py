@@ -4,9 +4,9 @@ import pytest
 
 from erp import create_app
 from erp import utils
-from erp.db import get_db, init_db
+from erp.db import init_db
 from erp.services.accounting import create_customer, create_order_from_typed_rows, create_product
-from tests.pdf_test_utils import assert_a4_portrait_pdf, assert_continuous_paper_pdf
+from tests.pdf_test_utils import assert_continuous_paper_pdf
 
 
 def _saved_order(order_type="sale"):
