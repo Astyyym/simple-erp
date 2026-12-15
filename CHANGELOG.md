@@ -2,6 +2,62 @@
 
 > 各版本条目按当时发布口径保留。v0.8.0 永久免登录已经取代早期版本中记录的本机登录门；历史凭据不在更新记录中保存。
 
+## v4.9.9 - 代码治理：零引用清理 + 三处源码包/忽略规则/测试漂移修复（2026-12-15）
+
+> 桌面端 `v4.9.8` → **`v4.9.9`**；安卓端 `1.4.15` → **`1.4.16`**（versionCode 仍 `20`）；
+> `erp.db` schema 仍 `v16`，`API_SCHEMA` 仍为 `1`。**没有新功能、没有口径变化**。
+
+### 起因
+
+按 `code-governance-perf-audit` 做一轮全仓治理：清掉确认为零引用的死代码，顺带核查索引、
+忽略规则与测试稳定性。过程中查出三个**真实的工程缺陷**（不是风格问题），都在本轮修掉。
+
+### 修复（本轮的重点，不是清理）
+
+- **安卓源码包被 `.gitignore` 误忽略，全新 clone 编译失败**：根 `data/` 规则没有前导斜杠，
+  匹配任意层级同名目录，把 Kotlin 源码包 `native/app/src/main/java/com/simpleerp/mobile/data/`
+  整包忽略，`Models.kt`（服务端响应 DTO）从未入库。全新工作区 checkout 后
+  `compileDebugKotlin` 报 **1056 个 Unresolved reference**；开发机因为本地文件一直在，看不出来。
+  修法：`native/.gitignore` 精确放行该源码目录，恢复 `Models.kt` 入库。
+- **根 `.gitignore` 8 条业务数据规则收窄到仓库根**：`data/` `logs/` `temp_pdf/` `backups/`
+  `imports/` 加前导斜杠锚定到仓库根；`ensure_runtime_dirs()` 建的 `product_images/`
+  `legacy_archive/` `documents/` 三条同口径补齐。源码运行的数据根是 `<项目根>\data`、
+  冻结版在 `Documents\简单ERP数据`，都在仓库外，锚定后**不改变任何实际忽略范围**。
+  实测：`data/erp.db`、`data/logs/*.log` 仍被拦住，零泄漏；`docs/` 42 个正式文档不被误伤。
+- **pdfjs 静态资源测试随环境漂移**：`build/` 产物被 `.gitignore` 忽略、从未入库，
+  全新 clone 里必然 404，原测试在 worktree 里必失败、在主 checkout 里只是碰巧有产物才绿。
+  拆成两层断言：入库资源、相对路径解析、禁 `http(s)`、spec 含 `erp/static` 永远断言；
+  仅 `build/` 产物存在性在缺失时 skip 并给出补齐步骤。另加 `../vendor/pdfjs/` 相对解析断言，
+  堵住「改成 CDN」的回退路径。
+
+### 清理（零引用，行为不变）
+
+- **Python 4 个函数**：`services/reconciliation.py::_scope_ids`、
+  `utils/importing.py::price_to_cents`（连同随之闲置的 `decimal` 导入）、
+  `list_orders` 内嵌套函数 `type_condition`、`routes/orders.py::_safe_quantity`。
+- **CSS 11 条规则**：`base.html` 的 `details.fold` 系列 7 条、`.img-row` 2 条、
+  `.logout-form` 2 条（含 1 行注释，共删 12 行）。
+- **Compose 2 个组件**：全仓零调用的 `MiniStat`（私有）与 `ErpTextField`。
+
+### 索引审计
+
+对新建库做 `sqlite_master` 全量枚举：**14 个索引全部有效，零删除**。
+`document_files` 3 条、`orders` 2 条、`purchase_return_orders` 2 条、`purchase_return_items` 2 条、
+`order_items` / `products` / `purchase_orders` / `purchase_order_items` /
+`reconciliation_snapshots` 各 1 条，均有查询路径命中，不动。
+
+### 兼容
+
+- 不升 schema 版本，不改任何表结构、余额公式、单据写路径、手机只读端。
+- 安卓 `versionCode` 保持 `20`：本轮只删零调用组件、补回源码文件，**没有行为变化**，
+  1.4.16 可以直接覆盖安装 1.4.15（同签名密钥）。
+
+### 测试
+
+- 全量 `pytest tests/ -q -n 8`：**1331 passed / 1 skipped**
+- 前端 `node --test tests/frontend/*.test.mjs`：**123 passed / 0 failed**
+- 安卓 `gradlew.bat test --rerun-tasks`：**168 passed / 0 failed**
+
 ## v4.9.8 - 对账台账：出单冻结金额 + 上次对账可见（2026-12-09）
 
 > 桌面端 `v4.9.7` → **`v4.9.8`**；安卓端不变（`1.4.15`）；
