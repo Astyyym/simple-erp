@@ -114,13 +114,6 @@ def bump_order_no_if_exists(conn, order_no: str) -> str:
         seq += 1
 
 
-def _safe_quantity(value) -> float:
-    try:
-        return float(Decimal(str(value).strip()))
-    except (InvalidOperation, ValueError, TypeError):
-        return 0.0
-
-
 def _valid_iso_date(value: str) -> bool:
     try:
         datetime.strptime(value, "%Y-%m-%d")
@@ -338,11 +331,6 @@ def list_orders():
             args["end_year_raw"],
             args["end_month_raw"],
         )
-
-        def type_condition(column, document_type):
-            if type_filter and document_type not in type_filter:
-                return "1=0"
-            return f"{column} IS NOT NULL"
 
         sale_condition = "1=1" if (not type_filter or "sale" in type_filter) else "1=0"
         return_condition = "1=1" if (not type_filter or "return" in type_filter) else "1=0"

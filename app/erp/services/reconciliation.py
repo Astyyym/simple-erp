@@ -62,10 +62,6 @@ def _fingerprint(rows) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
-def _scope_ids(rows) -> list[int]:
-    return [int(row["id"]) for row in rows]
-
-
 def _load_snapshot_row(conn, snapshot_id: int):
     row = conn.execute("SELECT * FROM reconciliation_snapshots WHERE id=?", (int(snapshot_id),)).fetchone()
     if row is None:
