@@ -107,6 +107,26 @@ PyInstaller 打包（发布流程的事，不该卡每次提交）、mypy（2333
 - 前端 `node --test tests/frontend/*.test.mjs`：**123 passed / 0 failed**
 - 安卓 `gradlew.bat test --rerun-tasks`：**168 passed / 0 failed**（debug + release 各 84）
 - `.venv/Scripts/ruff.exe check .`：**All checks passed**（0 告警）
+- 打包脚本内置闸门（未用 `--skip-tests`）另跑一遍：**1350 passed in 74.58s**
+  （`.venv-win` 装了 PyInstaller，那 1 条环境性 skip 在这里实际通过）
+
+### 发布记录（2026-12-15）
+
+- Release：<https://github.com/Astyyym/simple-erp/releases/tag/v4.10.0>（tag `v4.10.0` → `ea93773`）
+- 资产 SHA256（与 GitHub 资产 digest 逐条核对一致）：
+
+  ```
+  712d161a4e25e38bbcfaa5b58dd768f732194b777499ee8241e5ee04381933c0  simple-erp-setup-v4.10.0.exe
+  0d1f412c3e74b8e14a712f5926c8e467397f57d974489b1086f573ba2c4c7b26  simple-erp-windows-v4.10.0.zip
+  d97f87e348ce0f1b51c37b17a0fd5266fac8ade707559ae53ac48f1f575dfdec  simple-erp-mobile-v1.4.16.apk
+  ```
+
+- 实跑核验：绿色版二进制启动后 `/health` 返回 `version: v4.10.0`、`database: ok`，
+  验完已结束进程、5000/5001/5010 无 LISTENING 残留；演示数据 seed **total 200 条**，
+  `warnings` / `problems` 均为空；演示库 `schema_version = 17`、`idx_orders_order_date_status` 存在、
+  `integrity_check` ok；ZIP **737 个条目**、`demo_data` 命中 **0**、`_internal/VERSION` = `v4.10.0`；
+  APK `aapt2 dump badging` 为 `versionCode=20 versionName=1.4.16`，`apksigner verify` 签名 `CN=SimpleERP`
+  （本轮 `native/` 无改动，APK 与 v4.9.9 发布内容一致，字节 SHA256 未变）。
 
 ## v4.9.9 - 代码治理：零引用清理 + 三处源码包/忽略规则/测试漂移修复（2026-12-15）
 
