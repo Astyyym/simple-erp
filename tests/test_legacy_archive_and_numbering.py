@@ -106,6 +106,27 @@ def test_legacy_archive_upload_endpoint_and_download():
     assert download.data.startswith("客户".encode("utf-8-sig")) or b"500" in download.data
 
 
+def test_legacy_archive_download_missing_file_is_404_not_500():
+    """存档文件不存在必须回 404。
+
+    回归点：`legacy_archive_download` 曾经调用未导入的 `error_response`，
+    两条拒绝分支都会抛 NameError → 500。上一版用例只走「文件存在」的
+    happy path，所以这个 bug 一直没被抓住。
+    """
+    init_db()
+    client = create_app().test_client()
+    response = client.get("/settings/legacy-archive/根本不存在的存档.csv")
+    assert response.status_code == 404
+
+
+def test_legacy_archive_download_rejects_path_traversal_with_404():
+    """路径穿越要按「文件不存在」处理，同样不能是 500。"""
+    init_db()
+    client = create_app().test_client()
+    response = client.get("/settings/legacy-archive/..%2f..%2fconfig.json")
+    assert response.status_code == 404
+
+
 def test_archive_appears_inside_backup_zip():
     import zipfile
 
