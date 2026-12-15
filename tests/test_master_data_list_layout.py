@@ -232,10 +232,14 @@ def test_create_panel_is_collapsed_by_default():
 
 def test_collapsed_panel_hides_the_form_via_css():
     """收起态必须真的隐藏面板内容：面板里的 form 自带 display:flex（作者样式），
-    会盖掉 UA 的默认隐藏，所以需要显式规则，否则收起后表单仍然可见（实测踩过）。"""
+    会盖掉 UA 的默认隐藏，所以需要显式规则，否则收起后表单仍然可见（实测踩过）。
+
+    批量导入已改居中弹窗（`.list-import-form` 仍活），`.list-import-panel` 那半条
+    断言锁的是零引用的死 CSS，2026-12-15 连同规则一起删除，这里只锁新增面板。
+    """
     html = _html("/products/")
-    for selector in (".list-create-panel:not([open])>*:not(summary)", ".list-import-panel:not([open])>*:not(summary)"):
-        assert selector in html, selector
+    selector = ".list-create-panel:not([open])>*:not(summary)"
+    assert selector in html, selector
 
 
 def test_failed_create_reopens_the_panel():

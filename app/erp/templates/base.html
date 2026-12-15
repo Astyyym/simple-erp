@@ -713,36 +713,30 @@
     .list-create .form-control{min-width:0}
     .list-create .btn{flex:0 0 auto;min-width:104px}
     /*
-      可收起面板（新增 / 批量导入）共用：单条新增与批量导入都是低频动作，
-      常驻展开会白占高度。用原生 <details>/<summary>，不引 JS 也能键盘操作。
+      可收起面板（新增）：单条新增是低频动作，常驻展开会白占高度。
+      用原生 <details>/<summary>，不引 JS 也能键盘操作。
     */
-    .list-create-panel,.list-import-panel{display:block}
+    .list-create-panel{display:block}
     /* 关键：收起时必须显式隐藏面板内容。面板里的 form 自带 display:flex（作者样式），
        会盖掉浏览器 UA 对「闭合 details 内非 summary 子元素」的默认隐藏，导致收起后仍可见。 */
-    .list-create-panel:not([open])>*:not(summary),
-    .list-import-panel:not([open])>*:not(summary){display:none}
-    .list-create-toggle,.list-import-toggle{
+    .list-create-panel:not([open])>*:not(summary){display:none}
+    .list-create-toggle{
       display:inline-flex;align-items:center;gap:8px;list-style:none;user-select:none;cursor:pointer;
       min-height:34px;padding:4px 14px;border:1px solid var(--erp-border-strong);border-radius:6px;
       background:var(--erp-glass-bg-strong);color:var(--erp-ink);font-size:14px;font-weight:600;
     }
-    .list-create-toggle::-webkit-details-marker,.list-import-toggle::-webkit-details-marker{display:none}
-    .list-create-toggle::before,.list-import-toggle::before{
+    .list-create-toggle::-webkit-details-marker{display:none}
+    .list-create-toggle::before{
       content:"";width:0;height:0;border-left:5px solid currentColor;
       border-top:4px solid transparent;border-bottom:4px solid transparent;transition:transform .15s ease;
     }
-    .list-create-panel[open]>.list-create-toggle::before,
-    .list-import-panel[open]>.list-import-toggle::before{transform:rotate(90deg)}
-    .list-create-toggle:hover,.list-import-toggle:hover{background:var(--erp-surface-soft)}
+    .list-create-panel[open]>.list-create-toggle::before{transform:rotate(90deg)}
+    .list-create-toggle:hover{background:var(--erp-surface-soft)}
     .list-create-panel[open]>.list-create-toggle{margin-bottom:14px}
     /* 面板内表单不再重复分隔线：切换标题已经把两块分开。 */
     .list-create-panel .list-create{margin:0;padding-top:0;border-top:0}
     /* 新增面板也在 .list-import-row 里（「批量导入」右侧），展开时同样占满整行。 */
     .list-create-panel[open]{flex:1 1 100%}
-    /* 批量导入展开时占满整行，文件框/下拉/按钮和说明才排得开 */
-    .list-import-panel[open]{flex:1 1 100%}
-    .list-import-panel .list-import-form{margin-top:0}
-    .list-import-panel .list-import-hint{margin-top:10px}
     .list-import-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px}
     .list-import-links{display:flex;flex-wrap:wrap;gap:8px}
     .list-import-form{display:flex;flex-wrap:wrap;align-items:center;gap:8px;flex:1 1 420px;min-width:0;margin:0}
