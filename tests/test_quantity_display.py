@@ -60,7 +60,7 @@ def test_analytics_displays_unit_aware_quantity_in_heatmap_ranking_and_product_r
     assert re.search(r'aria-label="2026-10-01 · 有交易 · 净销售数量 ' + re.escape(expected) + r'"', html)
     assert '<span class="heatmap-value">' not in html
     # 排行改为竖向柱状图：数值标签带单位（全品类同一张榜），商品名在柱下
-    assert f'<span class="rank-bar-value" style="bottom:' in html
+    assert '<span class="rank-bar-value" style="bottom:' in html
     assert f'>{expected} {unit}</span>' in html
     assert '<div class="rank-columns" role="list">' in html
     # 柱高按同榜最大值等比（px），标注紧贴各自柱顶：唯一一项 = 最高柱 190px。

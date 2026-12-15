@@ -298,7 +298,9 @@ def update_draft(order_id, *, expected_version, customer_id, items, notes='', st
 def edit_notes(order_id, notes, *, expected_version):
     with get_db() as conn:
         conn.execute('BEGIN IMMEDIATE')
-        order = _locked_order(conn,order_id,expected_version)
+        # 只取校验副作用（不存在 / 可见状态不符 / 版本冲突都靠它抛 ValueError），
+        # 返回值本身不用：下面的 UPDATE 以 order_id 为条件，不需要行内容。
+        _locked_order(conn, order_id, expected_version)
         conn.execute('UPDATE purchase_return_orders SET notes=?,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=?', ((notes or '').strip(),order_id))
         log_action('edit_purchase_return_notes','purchase_return',order_id,'修改退拿货备注',conn=conn)
         return _result(conn.execute('SELECT * FROM purchase_return_orders WHERE id=?',(order_id,)).fetchone())

@@ -82,7 +82,7 @@ def summarize_analytics(
         raise ValueError("分析指标不合法")
     _VALID_DOCUMENT_TYPES = {"sale", "return", "purchase", "purchase_return"}
     document_filter = {str(item).strip() for item in (document_types or []) if str(item).strip()}
-    if unknown := document_filter - _VALID_DOCUMENT_TYPES:
+    if document_filter - _VALID_DOCUMENT_TYPES:
         raise ValueError("订单类型不合法")
     product_name = (product_name or "").strip()
 

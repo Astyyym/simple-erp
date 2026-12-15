@@ -111,7 +111,7 @@ def test_phase7_complete_purchase_to_reconciliation_path_keeps_contract_values()
     assert selected["selected_total_cents"] == 6000
 
     client = create_app().test_client()
-    assert client.get(f"/products/?q=Phase7灭火器").status_code == 200
+    assert client.get("/products/?q=Phase7灭火器").status_code == 200
     assert client.get(f"/purchases/{first_purchase['order_id']}").status_code == 200
     assert client.get(f"/orders/{sale_id}").status_code == 200
     analytics_page = client.get(

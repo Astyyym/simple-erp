@@ -780,9 +780,7 @@ class DemoDataBuilder:
 
     def build_returns(self) -> None:
         from erp.services import accounting
-        n_source = 27        # 逐行关联原单（含部分/全额/多行/跨月）
         n_typed = 5          # 手输 + 原单追溯（v3.11.0）
-        n_draft = 3
         groups = [("partial", 13), ("full", 4), ("multi", 5), ("cross_month", 5)]
         for kind, count in groups:
             done = 0

@@ -296,7 +296,7 @@ def analytics_center():
     # 模板用 <input type="month" name="start_month_raw"> 提交 YYYY-MM；
     # 同时兼容 start_month 这个只带月份的旧参数。
     start_month_raw = (request.args.get("start_month_raw", "") or request.args.get("start_month", "")).strip()
-    end_year_raw = request.args.get("end_year", "").strip()
+    # 模板只提交 end_month_raw（YYYY-MM 一段就含年份），没有独立的 end_year 字段。
     end_month_raw = (request.args.get("end_month_raw", "") or request.args.get("end_month", "")).strip()
     raw_start = request.args.get("start_date", "").strip()
     raw_end = request.args.get("end_date", "").strip()

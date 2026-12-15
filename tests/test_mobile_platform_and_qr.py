@@ -16,7 +16,7 @@ import pytest
 from erp.db import init_db
 from erp.mobile_app import create_mobile_app
 from erp.services import mobile_pairing
-from mobile_fixtures import pair_client, seed_all
+from mobile_fixtures import seed_all
 
 
 @pytest.fixture()

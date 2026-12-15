@@ -1,0 +1,13 @@
+# 开发期工具，不参与运行时打包。
+#
+# 与 requirements.txt 分开的理由：运行时依赖会被 PyInstaller 打进安装包，
+# 多一个 linter 就多几 MB 体积和一个需要审计的供应链入口。
+# 新环境装依赖时按需执行：
+#     pip install -r requirements-dev.txt
+#
+# 注意 requirements.txt 里目前混着 pytest / pytest-cov / pytest-xdist
+# （测试框架同时被 tools/ensure_deps.py 当运行时依赖装），本次不动它，
+# 避免影响现有 setup.bat / dev_start.bat 的依赖哈希判定。
+-r requirements.txt
+
+ruff==0.17.7

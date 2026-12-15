@@ -8,7 +8,6 @@
 
 RED 预期：当前 `_prepared_purchase_items` 完全不接 `unit`，明细 unit 一律抄档案。
 """
-import pytest
 
 from erp.db import get_db, init_db
 from erp.services.accounting import create_customer, create_product

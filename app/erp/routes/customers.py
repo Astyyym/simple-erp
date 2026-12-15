@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date
 from decimal import InvalidOperation
 from uuid import uuid4
 
@@ -29,7 +29,7 @@ from erp.utils.exporting import (
     workbook_download,
 )
 from erp.utils.errors import error_response, not_found
-from erp.utils.importing import ImportFileError, ImportResult, excel_template, normalized_name, read_upload_detailed
+from erp.utils.importing import ImportFileError, ImportResult, excel_template, read_upload_detailed
 from erp.utils.money import yuan_to_cents, cents_to_yuan
 from erp.utils.pinyin import name_like_pattern, name_match_clause, name_match_params, pinyin_fields as build_pinyin_fields
 from erp.utils.backup import list_backups
@@ -333,7 +333,8 @@ def import_customers():
 def import_customers_confirm():
     """B-4：第二段——服务端二次校验后落库。"""
     raw = request.form.get("preview_json", "")
-    same_name = request.form.get("same_name", "skip")
+    # 同名策略已经在预览阶段烘进 preview.rows[].action（add/update/skip），
+    # 这里不再读 same_name：确认段的职责是二次校验后按 action 落库。
     try:
         preview = ImportPreview.from_json(raw)
     except Exception:  # noqa: BLE001 — 预览态损坏一律拒绝，不猜测

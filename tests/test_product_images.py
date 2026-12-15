@@ -3,7 +3,6 @@ from pathlib import Path
 import zipfile
 
 from PIL import Image
-import pytest
 
 from erp import create_app
 from erp.config import data_root, migrate_data_root

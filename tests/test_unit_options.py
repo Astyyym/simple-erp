@@ -3,7 +3,7 @@
 决策（计划 §4.4）：候选池 = 默认三项 ∪ 四表 DISTINCT unit。
 不新建表、不升 schema 版本。四页服务端渲染候选 + 本页输入即时追加。
 """
-from erp.db import get_db, init_db
+from erp.db import init_db
 from erp.services.accounting import create_customer, create_product, create_order_from_typed_rows
 from erp.services.purchases import create_purchase_order
 from erp.services.units import DEFAULT_UNITS, unit_options

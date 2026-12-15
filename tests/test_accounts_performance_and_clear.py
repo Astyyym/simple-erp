@@ -1,7 +1,7 @@
 import uuid
 
 from erp import create_app
-from erp.db import get_db, init_db
+from erp.db import init_db
 from erp.services.accounting import add_adjustment, add_payment, create_customer, create_order_from_typed_rows, customer_balance_cents
 
 

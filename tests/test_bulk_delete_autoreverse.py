@@ -5,7 +5,6 @@
 再软删除进回收站。v15（2026-10-16 决策 ②/③）库存系统已删除，作废不再反向过账库存；
 本文件改为验证「作废状态机 + 账款回到删除前的数值 + 不静默跳过任何一张单据」这三点。
 """
-import pytest
 
 from erp import create_app
 from erp.db import get_db, init_db

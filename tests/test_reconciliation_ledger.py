@@ -435,9 +435,10 @@ def test_customer_list_shows_days_since_last_reconciliation_and_stale_filter():
     old_cutoff = (today - timedelta(days=60)).isoformat()
     recent_customer = _seed_customer("近期对账客户", {recent_cutoff: "100"})
     old_customer = _seed_customer("久未对账客户", {old_cutoff: "100"})
-    never_customer = _seed_customer("从未对账客户", {recent_cutoff: "100"})
-    zero_customer = _seed_customer("零欠款客户", {})                       # 余额 0
-    overpaid_customer = _seed_customer("多付客户", {}, opening_balance_cents=-10000)  # 余额 -100
+    # 这三家只靠「建了就有」参与页面筛选，用例后续按名字断言，不回查 id。
+    _seed_customer("从未对账客户", {recent_cutoff: "100"})
+    _seed_customer("零欠款客户", {})                       # 余额 0
+    _seed_customer("多付客户", {}, opening_balance_cents=-10000)  # 余额 -100
     _issue(recent_customer, recent_cutoff, recent_cutoff)
     _issue(old_customer, old_cutoff, old_cutoff)
 

@@ -9,7 +9,7 @@ import sqlite3
 from erp.db import get_db
 from erp.utils.audit import log_action
 from erp.utils.errors import error_response, not_found, RecordNotFound
-from erp.utils.money import cents_to_yuan, micro_to_yuan
+from erp.utils.money import cents_to_yuan
 from erp.utils.order_numbering import next_nh_order_no, peek_nh_order_no
 from erp.utils.pinyin import name_like_pattern, name_match_clause, name_match_params, normalize_name_for_store, pinyin_fields as build_pinyin_fields
 from erp.services.units import unit_options

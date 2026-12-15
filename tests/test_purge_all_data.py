@@ -10,9 +10,7 @@
 - 安全：必须输入确认词「清空」；执行前自动 `create_backup("pre_purge")`；失败不动数据。
 """
 
-from pathlib import Path
 
-import pytest
 
 from erp import create_app
 from erp.config import load_config, save_config
@@ -71,7 +69,6 @@ def test_purge_clears_every_business_table():
 def test_purge_keeps_backups_and_legacy_archive_and_data_root_memory(tmp_path):
     init_db()
     from erp.utils.backup import create_backup
-    from erp.utils.legacy_archive import save_archive
 
     create_backup("manual")
     archive_dir().mkdir(parents=True, exist_ok=True)

@@ -1,10 +1,10 @@
-from flask import Blueprint, render_template, request, redirect, url_for, send_file, jsonify, Response
+from flask import Blueprint, render_template, request, redirect, url_for, jsonify, Response
 from datetime import date, datetime, timedelta
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation
 import re
 import uuid
 from erp.db import get_db
-from erp.services.accounting import create_order_from_typed_rows, create_return_order_from_source, delete_order, mark_order_printed, update_return_draft_from_source, update_order_from_typed_rows, void_order
+from erp.services.accounting import create_order_from_typed_rows, create_return_order_from_source, mark_order_printed, update_return_draft_from_source, update_order_from_typed_rows, void_order
 from erp.utils.exporting import (
     export_filename,
     order_line_export_headers,
@@ -420,7 +420,7 @@ def list_orders():
             f"SELECT * FROM ({union_sql}) ORDER BY business_date DESC, id DESC LIMIT ? OFFSET ?",
             [*union_params, page_size, offset],
         ).fetchall()
-        backfilled_order_ids = set()  # v15：补录功能下线，保留空集以便模板沿用同一份上下文。
+        # v15 起补录功能下线；模板也不再读 backfilled_order_ids，这里不再保留空集。
         documents = [
             dict(row) | {
                 "type_label": {"sale": "销售单", "return": "退货单", "purchase": "拿货单", "purchase_return": "退拿货单"}[row["order_type"]],

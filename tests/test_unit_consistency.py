@@ -5,7 +5,6 @@
 
 RED 预期：当前命中路径返回 `product["unit"]`，提交的「箱」被丢弃。
 """
-import pytest
 
 from erp.db import get_db, init_db
 from erp.services.accounting import (

@@ -75,7 +75,7 @@ def precheck(db_path: Path) -> dict:
         report["products"] = {
             "rows": _count(conn, "products"),
             "rows_with_spec": _count(conn, "products", "TRIM(COALESCE(spec, '')) <> ''"),
-            "rows_renamed": _count(conn, "products", f"TRIM(COALESCE(spec, '')) <> ''"),
+            "rows_renamed": _count(conn, "products", "TRIM(COALESCE(spec, '')) <> ''"),
             "rows_merged_name_empty": _count(conn, "products", f"{merged} = ''"),
         }
 

@@ -238,7 +238,7 @@ def test_product_price_summary_counts_range_and_search():
 
 
 def test_product_list_is_product_first_and_shows_summary(paired_client):
-    data = _seed_prices()
+    _seed_prices()  # 只取造数副作用，返回值本用例不用
     html = paired_client.get("/m/products").get_data(as_text=True)
     assert "搜商品名" in html
     assert 'class="customer-switch"' not in html

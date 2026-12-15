@@ -11,7 +11,6 @@
 """
 from __future__ import annotations
 
-import re
 
 from erp import create_app
 from erp.db import get_db, init_db
