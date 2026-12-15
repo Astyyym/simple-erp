@@ -2,6 +2,64 @@
 
 > 各版本条目按当时发布口径保留。v0.8.0 永久免登录已经取代早期版本中记录的本机登录门；历史凭据不在更新记录中保存。
 
+## 未发版 - orders 补 order_date 索引（schema v17）（2026-12-15）
+
+> 只改数据层与一条过期的界面文案，**没有业务口径变化**；桌面端 / 安卓端版本号不动。
+> `erp.db` schema `v16` → **`v17`**，`API_SCHEMA` 仍为 `1`。
+
+### 索引审计结论（上一轮只报告、未实施）
+
+全仓 `order_date` 出现 **727 次**，但 `orders` 表上没有任何以它打头的索引——
+按日 / 按期的查询全部走 `SCAN orders`。本轮实施。
+
+### 新增索引 `idx_orders_order_date_status`
+
+列顺序 `(order_date, status, customer_id)`，由**真实查询的 WHERE 条件**决定，不是猜的：
+
+- `order_date` 第一位：既是范围条件（`>= ? AND <= ?`）也是等值条件（`order_date=?`），
+  放后面就只能全表扫。
+- `status` 第二位：今日历史、工作台指标、单据列表、对账、分析、导出六处都带
+  `status IN ('saved','printed')`。
+- `customer_id` **必须进索引**。这不是「加了更好」而是「不加会更差」：只有
+  `(order_date, status)` 时，SQLite 会对 `WHERE customer_id=? AND order_date BETWEEN ? AND ?`
+  改用该索引做日期范围扫描再逐行回表核对客户，单客户两年范围几乎命中全表。
+  实测 60000 行：**6.42ms → 75.37ms（11.7x 变慢）**；带上 `customer_id` 后索引覆盖了
+  该查询的全部 SELECT 列，不用回表，**1.78ms（比加索引前还快 3.6x）**。
+
+### 实测（`EXPLAIN QUERY PLAN` + 中位数，41 次采样）
+
+| 查询 | 1200 行 | 20000 行 | 60000 行 |
+|---|---|---|---|
+| 今日历史 `order_date=?` | 0.045 → **0.010ms** | 2.28 → **0.029ms** | 7.39 → **0.107ms** |
+| 工作台今日指标 | 0.043 → **0.007ms** | 2.13 → **0.010ms** | 6.68 → **0.021ms** |
+| 单据列表（月范围） | 0.150 → **0.096ms** | 3.93 → **1.16ms** | 11.72 → **10.31ms** |
+| 对账（客户 + 范围） | 0.038 → 0.041ms | 2.23 → **0.53ms** | 6.42 → **1.78ms** |
+
+计划从 `SCAN orders` 变为 `SEARCH orders USING INDEX idx_orders_order_date_status`。
+1200 行那一行的 `0.150 → 0.096ms` 与上一轮审计报告的数字一致。三个规模下**没有一处退化**。
+
+### 迁移
+
+`migrate_add_orders_order_date_index()` 照 `migrate_add_document_library` 的格式写：
+存在性检查 → 版本门（`version >= CURRENT` 直接返回）→ 索引已存在即返回 → 建索引。
+**不整库备份**：只加索引，不动表/列/数据，`DROP INDEX` 即可回到 v16 形态。
+`SCHEMA_SQL` 同时加了同一条 `CREATE INDEX IF NOT EXISTS`，新装库直接带上；
+两处 DDL 必须逐字一致，`tests/test_orders_order_date_index.py` 有断言锁住。
+
+实测：v16 库启动 → 版本 `16` 变 `17`、索引出现、`integrity_check` ok、`foreign_key_check` 空、
+`orders` / `order_items` 逐行不变；`init_db()` 连跑三次，版本 17 只有一行、索引只有一个。
+
+### 顺带修复
+
+设置页「备份与恢复」的旧版结构警告把目标版本**硬编码成 `v15`**（升到 v16、v17 后仍在说 v15，
+界面等于骗人）。改为 context processor 注入 `schema_version`（真源 `db.CURRENT_SCHEMA_VERSION`），
+并加测试禁止再漂移。
+
+### 验证
+
+`pytest tests/ -q -n 8`：**1347 passed, 2 skipped**（基线 1338 passed / 1 skipped；新增 10 条索引迁移测试
+与 1 条文案测试，多出的那个 skip 是环境性的 `PyInstaller` 未安装，与本次改动无关）。
+
 ## v4.9.9 - 代码治理：零引用清理 + 三处源码包/忽略规则/测试漂移修复（2026-12-15）
 
 > 桌面端 `v4.9.8` → **`v4.9.9`**；安卓端 `1.4.15` → **`1.4.16`**（versionCode 仍 `20`）；
