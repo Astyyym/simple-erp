@@ -21,6 +21,12 @@ venv/
 /temp_pdf/
 /backups/
 /imports/
+# ensure_runtime_dirs() 在数据根下还会建这三个目录，同样只在仓库根出现：
+# 商品图片、历史归档、资料文档库原件（documents/previews/ 预览图也在此树下）。
+# 注意 /documents/ 只锚仓库根，与 docs/（已入库的正式文档，42 个文件）无关。
+/product_images/
+/legacy_archive/
+/documents/
 *.db
 *.sqlite
 *.sqlite3
