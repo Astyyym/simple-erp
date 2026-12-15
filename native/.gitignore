@@ -12,10 +12,3 @@ keystore.properties
 # IDE
 .idea/
 *.iml
-
-# 根 .gitignore 的 `data/` 本意是忽略业务数据（客户/订单），但它匹配任意层级
-# 同名目录，把本模块的 Kotlin 数据模型源码包也一起忽略了，导致全新工作区
-# checkout 后 compileDebugKotlin 报一千多条 Unresolved reference。
-# 这里精确放行该源码目录，保证任何工作区都能编译。
-!app/src/main/java/com/simpleerp/mobile/data/
-!app/src/main/java/com/simpleerp/mobile/data/Models.kt
