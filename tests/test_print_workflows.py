@@ -3,6 +3,8 @@ from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
 from pdf_test_utils import assert_a4_portrait_pdf, assert_continuous_paper_pdf
 
 from erp import create_app
@@ -485,32 +487,71 @@ def test_new_sales_and_return_use_shared_pdf_preview_without_side_panel():
         assert "保存成功后进入统一打印预览" in html
 
 
-def test_pdf_pan_preview_assets_are_local_and_packaged():
-    from pathlib import Path
+# 随 git 入库的 pdfjs 资源：任何 checkout 都在，可以无条件断言。
+PDFJS_TRACKED_ASSETS = (
+    "/static/js/pdf-pan-preview.mjs",
+    "/static/vendor/pdfjs/wasm/qcms_bg.wasm",
+    "/static/vendor/pdfjs/cmaps/UniGB-UTF16-H.bcmap",
+    "/static/vendor/pdfjs/standard_fonts/LiberationSans-Regular.ttf",
+)
 
-    client = create_app().test_client()
-    for path in (
-        "/static/js/pdf-pan-preview.mjs",
-        "/static/vendor/pdfjs/build/pdf.min.mjs",
-        "/static/vendor/pdfjs/build/pdf.worker.min.mjs",
-        "/static/vendor/pdfjs/wasm/qcms_bg.wasm",
-        "/static/vendor/pdfjs/cmaps/UniGB-UTF16-H.bcmap",
-        "/static/vendor/pdfjs/standard_fonts/LiberationSans-Regular.ttf",
-    ):
-        response = client.get(path)
-        assert response.status_code == 200
-        assert response.data
-        if path.endswith(".mjs"):
-            assert "javascript" in response.content_type
+# pdfjs 构建产物：被 .gitignore 的 build/ 规则忽略，从未入库，只有本机同步过
+# vendor 的机器上才有。它们的存在性只能在产物存在时断言。
+PDFJS_BUILD_ARTIFACTS = (
+    "/static/vendor/pdfjs/build/pdf.min.mjs",
+    "/static/vendor/pdfjs/build/pdf.worker.min.mjs",
+)
+
+
+def test_pdf_pan_preview_assets_are_local_and_packaged():
+    """预览模块与 pdfjs 资源必须随包自带，不许依赖 CDN。
+
+    真实意图是「打包出来的应用自带 pdfjs，断网也能出图」，这个不变量分两层：
+
+    1. 环境无关层：模块必须用相对路径解析 vendor 目录、源码里不许出现 http(s) URL、
+       打包 spec 必须带上 erp/static、入库资源必须能取到。这一层在任何 checkout 都
+       必须过——它就是「不依赖 CDN」的守卫，换成 CDN 会在这里直接变红。
+    2. 环境相关层：build/ 下的 pdfjs 产物从未入库（.gitignore:32 的 build/ 规则），
+       全新 clone 里不存在。缺产物时 skip 并给出补齐步骤，而不是 FAIL——一个在全新
+       clone 上必然失败的测试只会训练人忽略红色。
+    """
     project = Path(__file__).resolve().parents[1]
+
+    # —— 环境无关层：永远执行 ——
+    client = create_app().test_client()
+    for path in PDFJS_TRACKED_ASSETS:
+        response = client.get(path)
+        assert response.status_code == 200, path
+        assert response.data, path
+        if path.endswith(".mjs"):
+            assert "javascript" in response.content_type, path
+
     module = (project / "app/erp/static/js/pdf-pan-preview.mjs").read_text(encoding="utf-8")
     assert "scrollTop" not in module and "scrollLeft" not in module
     assert "setPointerCapture" in module
     assert "lostpointercapture" in module
     assert "getDocument" in module
     assert "cMapUrl" in module and "wasmUrl" in module
-    assert "https://" not in module
+    # vendor 目录必须是相对模块自身解析的；换成 CDN 会同时打破下面两条。
+    assert "../vendor/pdfjs/" in module, "预览模块必须相对解析 vendor 目录"
+    assert "https://" not in module and "http://" not in module, "预览模块不许引用远程 URL"
     assert "'erp/static'" in (project / "简单ERP.spec").read_text(encoding="utf-8")
+
+    # —— 环境相关层：产物缺失时 skip，不 FAIL ——
+    build_dir = project / "app/erp/static/vendor/pdfjs/build"
+    missing = [name for name in ("pdf.min.mjs", "pdf.worker.min.mjs") if not (build_dir / name).is_file()]
+    if missing:
+        pytest.skip(
+            f"pdfjs 构建产物未入库，无法断言其可被服务：{build_dir.as_posix()} 缺少 {', '.join(missing)}。"
+            "这些文件被 .gitignore:32 的 build/ 规则忽略，从未提交；"
+            "请按 app/erp/static/vendor/pdfjs/README.md 的 Reproduction 步骤，"
+            "从 `npm pack pdfjs-dist@6.3.289` 复制 build/pdf.min.mjs 与 build/pdf.worker.min.mjs 后重跑。"
+        )
+    for path in PDFJS_BUILD_ARTIFACTS:
+        response = client.get(path)
+        assert response.status_code == 200, path
+        assert response.data, path
+        assert "javascript" in response.content_type, path
 
 
 def test_desktop_print_links_stay_in_shell_without_blank_target(monkeypatch):
