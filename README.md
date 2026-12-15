@@ -254,11 +254,12 @@ Releases 里的三个资产**都是干净程序，不含演示数据**。想先�
 setup.bat
 .venv\Scripts\python.exe app\app.py                   :: 起服务，http://127.0.0.1:5000
 .venv\Scripts\python.exe -m pytest tests\ -q          :: 全量测试
+.venv\Scripts\ruff.exe check .                        :: 静态检查（只开 F 类，0 告警）
 ```
 
 健康检查：`http://127.0.0.1:5000/health`。
 
-- 当前质量基线（2026-11-18）：全量 `pytest` **1216 passed / 0 skipped / 0 failed**（`.venv-win`，10 分 21 秒）；前端 `node --test tests/frontend/*.test.mjs` **113 passed**。
+- 当前质量基线（2026-12-15，v4.10.0）：全量 `pytest tests/ -q -n 8` **1349 passed / 1 skipped**（76.63s，唯一 skip 为环境性 `PyInstaller` 未安装）；前端 `node --test tests/frontend/*.test.mjs` **123 passed**；安卓 `gradlew.bat test` **168 passed**。CI（`.github/workflows/test.yml`）在 push main / PR 时只跑 pytest + 前端 node 测试。
 - 打包环境 `.venv-win` 与源码环境分开；隔离实例用 `ERP_PORT` 指定端口、`ERP_DATA_ROOT` 指定数据根，**测试不得污染正式 `data/erp.db`**。
 - **跑全量测试前先确认 `5000` 端口没被自己的程序占用**：`test_desktop_startup.py` 会直接调 `desktop_app.main()`，端口被占用时它走「程序已在运行 → 开窗口」分支，在无交互会话里会挂死。有占用就换端口跑：`ERP_PORT=5333 .venv-win\Scripts\python.exe -m pytest tests\ -q`。
 - 桌面版为 PyInstaller one-folder 程序，业务数据目录与程序文件分开。
@@ -321,7 +322,7 @@ docs/                     需求、开发、打包说明、界面截图
 
 ## 版本
 
-当前源码版本以根目录 [`VERSION`](VERSION) 为准：**v4.9.9**；安卓原生端版本见 [`native/VERSION`](native/VERSION)：**1.4.16**。
+当前源码版本以根目录 [`VERSION`](VERSION) 为准：**v4.10.0**；安卓原生端版本见 [`native/VERSION`](native/VERSION)：**1.4.16**。
 
 逐版本的交付内容、验收证据与已知边界见 [CHANGELOG](CHANGELOG.md)；已发布版本见 [Releases](https://github.com/Astyyym/simple-erp/releases)。
 

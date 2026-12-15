@@ -2,10 +2,51 @@
 
 > 各版本条目按当时发布口径保留。v0.8.0 永久免登录已经取代早期版本中记录的本机登录门；历史凭据不在更新记录中保存。
 
-## 未发版 - orders 补 order_date 索引（schema v17）（2026-12-15）
+## v4.10.0 - 治理收尾（ruff + 最小 CI + 主题 token 快照）+ orders 补 order_date 索引（schema v17）（2026-12-15）
 
-> 只改数据层与一条过期的界面文案，**没有业务口径变化**；桌面端 / 安卓端版本号不动。
-> `erp.db` schema `v16` → **`v17`**，`API_SCHEMA` 仍为 `1`。
+> 桌面端 `v4.9.9` → **`v4.10.0`**；安卓端不变（`1.4.16`，versionCode 仍 `20`）；
+> `erp.db` schema `v16` → **`v17`**，`API_SCHEMA` 仍为 `1`。**没有新功能、没有业务口径变化**。
+
+### 本轮范围
+
+`v4.9.9` 之后的治理收尾：静态检查、最小 CI、主题 token 测试与死样式清理、pdfjs 资源入库，
+另加一条实测过的 orders 索引迁移。唯一进数据层的改动是 schema v17 的索引，不动表/列/数据。
+
+### 静态检查：引入 ruff（只开 F 类），清 80 处告警
+
+- `pyproject.toml` 新增 `[tool.ruff]`：只 `select = ["F"]`（Pyflakes 真 bug 类），不做风格裁判；
+  `line-length = 120`（仓库实际行长 p99 是 122，留给将来真开 E501 时分母不虚）；排除 `build/` 等产物目录。
+  `requirements-dev.txt` 加 ruff。ruff 不在系统 PATH，用 `.venv/Scripts/ruff.exe` 跑。
+- 80 处告警分四类修完：**F401 未使用导入 54**、**F841 未使用变量 20**、**F541 多余 f-string 前缀 4**、
+  **F821 未定义名 2**。前三类纯清理，行为不变。
+- **F821 是 2 处真 bug**：`app/erp/routes/settings.py::legacy_archive_download` 调用 `error_response`
+  却从未导入，两条拒绝分支（文件不存在 / 路径穿越）会抛 NameError 变成 500。
+  补上导入后两条分支按原意返回 **404**，并在 `tests/test_legacy_archive_and_numbering.py`
+  新增 2 条回归测试。全仓 `ruff check .` **0 告警**。
+
+### 最小 CI
+
+新增 `.github/workflows/test.yml`（ubuntu-latest）：装 WeasyPrint 需要的系统库 → `pip install -r requirements-dev.txt`
+→ `python -X utf8 -m pytest tests/ -q -n 8`（env 带 `PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8`，缺了在中文路径下
+xdist worker 会抛 UnicodeEncodeError）→ `node --test tests/frontend/*.test.mjs`（Node 20，纯内置模块，无需 npm install）。
+push main 与 PR 触发，同分支新推送取消上一轮。**不放进 CI 的三件事**：安卓测试（要 JDK + Android SDK，装一次 10+ 分钟）、
+PyInstaller 打包（发布流程的事，不该卡每次提交）、mypy（2333 个函数里只有 780 个有注解，噪音会淹没真问题）。
+
+### 主题 token 快照测试 + 死 CSS 清理
+
+- 新增 `tests/test_theme_tokens_snapshot.py`：不依赖浏览器，用 Flask test_client 拉 9 个主要页面真实渲染的 HTML，
+  按 CSS 层叠（特异性 + 源码顺序 + `prefers-color-scheme` 媒体查询）解析 **4 种主题态 × 7 个关键 token**
+  的最终值，与清理前实测的基线逐项比对。此前主题 token 零测试覆盖，删错活规则不会变红。
+- `app/erp/templates/base.html` 删 **12 个 `--sidebar-*` token 死声明**：它们都被后面的主题块覆盖，
+  留着只会误导改主题的人；快照测试保证删前删后 4 种主题态解析值不变。
+- 删 `base.html` 里零引用的 `list-import-panel` 死 CSS（`.list-import-form` 等活规则保留），
+  并同步删掉 `tests/test_master_data_list_layout.py` 里对应的过时断言。
+
+### pdfjs 构建产物纳入版本库
+
+`app/erp/static/vendor/pdfjs/build/pdf.min.mjs`（458,733 B）与 `pdf.worker.min.mjs`（1,265,441 B）
+原被 `.gitignore` 忽略、从未入库，全新 clone 缺资源 PDF 预览必 404。`.gitignore` 加否定规则放行，
+两个文件入库，资源不再依赖本地构建产物。
 
 ### 索引审计结论（上一轮只报告、未实施）
 
@@ -49,16 +90,23 @@
 实测：v16 库启动 → 版本 `16` 变 `17`、索引出现、`integrity_check` ok、`foreign_key_check` 空、
 `orders` / `order_items` 逐行不变；`init_db()` 连跑三次，版本 17 只有一行、索引只有一个。
 
-### 顺带修复
+### 顺带修复：设置页旧版备份警告跟随版本号
 
 设置页「备份与恢复」的旧版结构警告把目标版本**硬编码成 `v15`**（升到 v16、v17 后仍在说 v15，
 界面等于骗人）。改为 context processor 注入 `schema_version`（真源 `db.CURRENT_SCHEMA_VERSION`），
-并加测试禁止再漂移。
+模板两处（提示段落 + confirm 弹窗）都用它，并加测试禁止再漂移。
+
+### 文档：不做 DAO 层
+
+新增 `docs/技术债与不做决定.md`，登记 TD-01：`get_db` 全仓 164 处（`routes/` 91、`services/` 73），
+没有 DAO 层；用户 2026-12-15 拍板**不做**，写明三条理由、重新考虑条件与核对命令。
 
 ### 验证
 
-`pytest tests/ -q -n 8`：**1347 passed, 2 skipped**（基线 1338 passed / 1 skipped；新增 10 条索引迁移测试
-与 1 条文案测试，多出的那个 skip 是环境性的 `PyInstaller` 未安装，与本次改动无关）。
+- 全量 `pytest tests/ -q -n 8`：**1349 passed / 1 skipped**（76.63s；唯一 skip 是环境性的 `PyInstaller` 未安装）
+- 前端 `node --test tests/frontend/*.test.mjs`：**123 passed / 0 failed**
+- 安卓 `gradlew.bat test --rerun-tasks`：**168 passed / 0 failed**（debug + release 各 84）
+- `.venv/Scripts/ruff.exe check .`：**All checks passed**（0 告警）
 
 ## v4.9.9 - 代码治理：零引用清理 + 三处源码包/忽略规则/测试漂移修复（2026-12-15）
 
