@@ -42,6 +42,10 @@ config.json
 dist/
 build/
 *.spec.bak
+# 例外：pdfjs 运行时构建产物（pdf.min.mjs / pdf.worker.min.mjs）是预览功能的
+# 必需静态资源，必须入库，否则全新 clone 缺资源。上面的 build/ 匹配任意层级的
+# build 目录，否定规则必须写在它之后；只放开这一处，其他 build/ 仍被忽略。
+!app/erp/static/vendor/pdfjs/build/
 
 # Project process records - private working notes, not part of the public product.
 # 这些是逐次执行过程记录（短计划、阶段状态、排障笔记），只留本地/私有仓库，不公开。
