@@ -54,9 +54,36 @@
 
 ### 测试
 
-- 全量 `pytest tests/ -q -n 8`：**1331 passed / 1 skipped**
+- 全量 `pytest tests/ -q -n 8`：**1331 passed / 1 skipped**（83.87s）
 - 前端 `node --test tests/frontend/*.test.mjs`：**123 passed / 0 failed**
-- 安卓 `gradlew.bat test --rerun-tasks`：**168 passed / 0 failed**
+- 安卓 `gradlew.bat test --rerun-tasks`：**168 passed / 0 failed**（1m 22s，强制重跑非 UP-TO-DATE）
+- 打包脚本内置闸门（**未用** `--skip-tests`）另跑一遍：**1332 passed in 77.62s**
+
+### 交付物
+
+安装包 `dist/simple-erp-setup-v4.9.9.exe`（per-user，不含演示数据）、交付 ZIP
+`dist/simple-erp-windows-v4.9.9.zip`（不含演示数据）、安卓 APK
+`dist/simple-erp-mobile-v1.4.16.apk`；绿色版目录 `dist/local-v4.9.9/简单ERP/`（自带 200 条演示数据）。
+
+### 发布记录（2026-12-15）
+
+- Release：<https://github.com/Astyyym/simple-erp/releases/tag/v4.9.9>（tag `v4.9.9` → `74ee2d3`）
+- 资产 SHA256（与 GitHub 资产 digest 逐条核对一致）：
+
+  ```
+  8ff0fc84a5e7481932aeb681cfa3618d68dd8e340663ccdb673c1c12228cf399  simple-erp-setup-v4.9.9.exe
+  2165f0c9c04de6d65ec66ec2599ea5717aba0ce39440e37d58579b428c1cc4b0  simple-erp-windows-v4.9.9.zip
+  d97f87e348ce0f1b51c37b17a0fd5266fac8ade707559ae53ac48f1f575dfdec  simple-erp-mobile-v1.4.16.apk
+  ```
+
+- 实跑核验：绿色版二进制启动后 `/health` 返回 `version: v4.9.9`、`database: ok`，
+  验完已结束进程、5000/5001 无 LISTENING 残留；演示数据 **200 条**，seed `warnings` /
+  `problems` 均为空；ZIP **737 个条目**、`demo_data` 命中 **0**、`_internal/VERSION` = `v4.9.9`；
+  APK `aapt2 dump badging` 为 `versionCode=20 versionName=1.4.16`，`apksigner verify`
+  签名 `CN=SimpleERP`，与 1.4.15 同密钥可覆盖安装。
+- 发布过程记录：pytest 首轮在 xdist 下有一条 PDF 测试（`test_purchase_printing.py::test_detail_pdf_action_shared_preview_exact_source_read_only`）
+  卡在 weasyprint 排版里 700 秒以上未推进；单跑该测试 4 个参数组合 6.05s 全过，
+  判定为多进程下 weasyprint 偶发死锁、与代码无关，重跑全量 83.87s 通过。
 
 ## v4.9.8 - 对账台账：出单冻结金额 + 上次对账可见（2026-12-09）
 
