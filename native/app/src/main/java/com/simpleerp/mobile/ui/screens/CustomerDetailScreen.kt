@@ -372,16 +372,6 @@ fun BackBar(
     }
 }
 
-@Composable
-private fun MiniStat(label: String, value: String) {
-    val colors = LocalErpColors.current
-    Column {
-        Text(label, color = colors.muted, fontSize = 11.sp)
-        Spacer(Modifier.height(3.dp))
-        Text(value, color = colors.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
 /**
  * 联系方式一行。
  *
